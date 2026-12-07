@@ -79,7 +79,8 @@
     "test:roundtrip:compiled": "node lib-tests/tests/lilypond-roundtrip.js",
     "ts": "tsx",
     "test:tremolo": "tsx ./tests/unit/tremolo.test.ts",
-    "test:tempo-beat": "tsx ./tests/unit/tempoBeat.test.ts"
+    "test:tempo-beat": "tsx ./tests/unit/tempoBeat.test.ts",
+    "test:rest-default-duration": "tsx ./tests/unit/restDefaultDuration.test.ts"
   },
   "repository": {
     "type": "git",

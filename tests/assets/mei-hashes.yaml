@@ -49,7 +49,7 @@ beams-auto-beam-auto.lyl: ead8cc3dc47e5c0ca3a830fea1119cd2
 beams-auto-beam-mixed.lyl: be40fb6a08a01a22dcd096c5ddd02bd6
 beams-auto-beam-off.lyl: 76e0d08cc8c3bb5c3896466b3c141ab7
 beams-auto-beam-on.lyl: ead8cc3dc47e5c0ca3a830fea1119cd2
-beams-auto-beam-rest-break.lyl: 85c5ea8ec5ade54f4b5561652abf4c78
+beams-auto-beam-rest-break.lyl: 4153ad262c6efcf8653135ee1abaddf4
 beams-auto-beam-sixteenths.lyl: d805553617a19805699173c9e6788c96
 beams-auto-beam-tuplet.lyl: 7d06cc55d35df0d0f064cab64853dbe5
 beams-manual-beam.lyl: c42058b5b6cb240f2b3fab6790da33f4
@@ -80,8 +80,8 @@ cross-staves-tuplet-mix.lyl: 5ab496e3b1ad6900be01230d09535154
 demo-BWV114.lyl: f4b511963fccbe37cc27172af43bd99e
 demo-BWV610.lyl: 3df60b66823417a2b6a00cb9b06ad913
 demo-chopin-10-3.lyl: 646ec314fc6647f69a30b50cd6fd50f7
-demo-chopin48-1.lyl: 5b9d8eb9902f4928e4f08f1eaafcbd73
-demo-score-0e0a7b.lyl: a252b3b615417b7f846cc5506d4fbf35
+demo-chopin48-1.lyl: 08ba3ab91db6b3a6473f4c1201941475
+demo-score-0e0a7b.lyl: 0120034e14a3738fe49abb927b690d09
 dots-double-dot.lyl: aa040772f2976039ef287924440b16bc
 dots-single-dot.lyl: 87fa13ee6932358e03df35e70e6f25e2
 durations-16th-note.lyl: f8add798b8ddfc51747fba43ecd12208
@@ -180,7 +180,7 @@ multiple-measures-multistaves.lyl: ea2a7c937d69ed3b90acdb2c501edb30
 multiple-measures-partial.lyl: 3f2ee50c1304c1346e17335b35c132e3
 multiple-measures-single-staff.lyl: 21013f3dc744ae9b6b601571e180ff08
 multiple-measures-voice-enters-late.lyl: 1708b6a4f535d56ad9ec0438ca462450
-multiple-parts-double-piano.lyl: f01607a1a641629e81e106bd735d02a2
+multiple-parts-double-piano.lyl: 1076a7f72dac4c1babe8d4110215b4e2
 multiple-parts-quartet.lyl: 1273d7003bb11ced2f32b5f0de70c056
 multiple-staves-3voices.lyl: 9f01de1681511e8d25804ed0613ca6ef
 multiple-staves-clef-cross-staff-rest.lyl: bdc4c9580a32c2322216c049000932a8
@@ -212,6 +212,7 @@ pitch-continuous-scales.lyl: f0e9d7c6306568887afe8d65520dddc9
 pitch-down.lyl: 14a74607a2455fe162dae2354fe1f04e
 pitch-fifth.lyl: 8f700ee2929dd1b2ffe323e22df5246b
 pitch-scales.lyl: f0e9d7c6306568887afe8d65520dddc9
+rest-default-duration.lyl: ca348ca5ae61a649707de32551ad669a
 rest-full-42.lyl: c28880fb755afeb53fc8c63fac556b7a
 rest-full-44.lyl: 6ca133cb6b8ab370833e2ed6b76b8661
 rest-full-measure-long-bar.lyl: 65dd5833ccc19ad5f175a0c6a555eeaa

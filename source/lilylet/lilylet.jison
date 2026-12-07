@@ -735,7 +735,7 @@ rest_event
 	: REST_CHAR duration post_events			%{ currentDuration = $2; $$ = restEvent($2, { fullMeasure: $1 === 'R', marks: $3.length ? $3 : undefined }); %}
 	| REST_CHAR duration '*' NUMBER post_events	%{ currentDuration = $2; $$ = restEvent($2, { fullMeasure: $1 === 'R', multiMeasure: Number($4), marks: $5.length ? $5 : undefined }); %}
 	| SPACE_CHAR duration post_events			%{ currentDuration = $2; $$ = restEvent($2, { invisible: true, marks: $3.length ? $3 : undefined }); %}
-	| REST_CHAR post_events						-> restEvent(currentDuration, { fullMeasure: true, marks: $2.length ? $2 : undefined })
+	| REST_CHAR post_events						-> restEvent(currentDuration, { fullMeasure: $1 === 'R', marks: $2.length ? $2 : undefined })
 	| SPACE_CHAR post_events					-> restEvent(currentDuration, { invisible: true, marks: $2.length ? $2 : undefined })
 	;
 
