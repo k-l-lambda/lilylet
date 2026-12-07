@@ -125,7 +125,7 @@ export interface MusicXmlPedal {
 
 export interface MusicXmlMetronome {
 	beatUnit: string;           // quarter, half, eighth, etc.
-	beatUnitDot?: boolean;
+	beatUnitDot?: number;       // count of <beat-unit-dot/>
 	perMinute: number;
 }
 

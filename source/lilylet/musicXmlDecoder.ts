@@ -802,7 +802,7 @@ const parseDirection = (dirEl: Element): MusicXmlDirection => {
 	const metronomeEl = dirTypeEl.getElementsByTagName('metronome')[0];
 	if (metronomeEl) {
 		const beatUnit = getElementText(metronomeEl, 'beat-unit');
-		const beatUnitDot = hasElement(metronomeEl, 'beat-unit-dot');
+		const beatUnitDot = metronomeEl.getElementsByTagName('beat-unit-dot').length;
 		const perMinute = getElementInt(metronomeEl, 'per-minute');
 		if (beatUnit && perMinute !== undefined) {
 			result.metronome = { beatUnit, beatUnitDot, perMinute };
@@ -1141,7 +1141,7 @@ const directionToContextChange = (
 				text: tempoText,
 				beat: {
 					division,
-					dots: beatUnitDot ? 1 : 0,
+					dots: beatUnitDot || 0,
 				},
 				bpm: perMinute,
 			},

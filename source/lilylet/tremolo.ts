@@ -9,7 +9,7 @@
  * children carry the written (total) duration.
  */
 
-import type { Duration, TremoloEvent } from "./types";
+import type { Duration, Tempo, TremoloEvent } from "./types";
 
 
 /** Length of a duration in whole notes. */
@@ -61,3 +61,14 @@ export const tremoloWrittenDuration = (t: Pick<TremoloEvent, "count" | "division
 
 /** Number of tremolo strokes for a member division: 8ths 1, 16ths 2, 32nds 3. */
 export const tremoloStrokes = (division: number): number => Math.max(1, Math.round(Math.log2(division)) - 2);
+
+
+/**
+ * A tempo in quarter notes per minute — what MEI `midi.bpm` and MusicXML
+ * `<sound tempo>` mean. `\tempo 4.=50` is 75; a tempo without a beat is taken as
+ * quarters.
+ */
+export const quarterBpm = (tempo: Pick<Tempo, "beat" | "bpm">): number => {
+	const q = (tempo.bpm || 0) * (tempo.beat ? 4 * durationWhole(tempo.beat) : 1);
+	return Math.round(q * 1000) / 1000;
+};

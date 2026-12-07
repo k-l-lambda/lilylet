@@ -79,7 +79,7 @@ cross-staves-simple-notes.lyl: 19f46ec626ffdc4ad5ab8192104aa67e
 cross-staves-tuplet-mix.lyl: 5ab496e3b1ad6900be01230d09535154
 demo-BWV114.lyl: f4b511963fccbe37cc27172af43bd99e
 demo-BWV610.lyl: 3df60b66823417a2b6a00cb9b06ad913
-demo-chopin-10-3.lyl: 3c904514aa75451d5491840d9a83b6d8
+demo-chopin-10-3.lyl: 646ec314fc6647f69a30b50cd6fd50f7
 demo-chopin48-1.lyl: 5b9d8eb9902f4928e4f08f1eaafcbd73
 demo-score-0e0a7b.lyl: a252b3b615417b7f846cc5506d4fbf35
 dots-double-dot.lyl: aa040772f2976039ef287924440b16bc
@@ -226,7 +226,7 @@ staves-anonymous.lyl: d3baceaaa70d36e6c83e22fd28699ed9
 staves-named.lyl: d3baceaaa70d36e6c83e22fd28699ed9
 stem-direction-stem-down.lyl: 9f79888f35c76450bf2eacc4cb39af70
 stem-direction-stem-up.lyl: 8f3f9af8a9488b952933a09f10c1b6d0
-tempo-beats.lyl: 8d561ce06129c20445abb5e2509a9b33
+tempo-beats.lyl: 3209c4922db72f478c83cf399a4a5867
 tempo-mix-grandstaff.lyl: 3a2c491253959105db1cb95bffe883c8
 tempo-mix.lyl: 62cbcb652f0723e2166c3a64316d3745
 tempo-text.lyl: ac43cb3b2ce87088dc671d87453b2877

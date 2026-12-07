@@ -78,7 +78,8 @@
     "build:tests": "tsc -p tsconfig.tests.json; cp source/lilylet/grammar.jison.js lib-tests/source/lilylet/ && cp source/abc/grammar.jison.js lib-tests/source/abc/ && node tools/fixEsmExtensions.cjs lib-tests && ln -sfn ../../tests/assets lib-tests/tests/assets",
     "test:roundtrip:compiled": "node lib-tests/tests/lilypond-roundtrip.js",
     "ts": "tsx",
-    "test:tremolo": "tsx ./tests/unit/tremolo.test.ts"
+    "test:tremolo": "tsx ./tests/unit/tremolo.test.ts",
+    "test:tempo-beat": "tsx ./tests/unit/tempoBeat.test.ts"
   },
   "repository": {
     "type": "git",

@@ -538,7 +538,7 @@ const serializeTempo = (tempo: Tempo): string => {
 	}
 
 	if (tempo.beat && tempo.bpm) {
-		parts.push(tempo.beat.division + '=' + tempo.bpm);
+		parts.push(tempo.beat.division + '.'.repeat(tempo.beat.dots || 0) + '=' + tempo.bpm);
 	}
 
 	return parts.join(' ');

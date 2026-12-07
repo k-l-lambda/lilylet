@@ -34,7 +34,7 @@ import { parseStaffLayout, StaffGroup, StaffGroupType } from "./staffLayout";
 import { gmProgramOf } from "./gmInstruments";
 import { parseMeasureLayout, expandMeasureLayout, decomposeToSegments } from "./measureLayout";
 import { clefBaseName, clefSuffixTransposition } from "./clefTransposition";
-import { tremoloWrittenDuration, tremoloStrokes, tremoloTotalWhole } from "./tremolo";
+import { tremoloWrittenDuration, tremoloStrokes, tremoloTotalWhole, quarterBpm } from "./tremolo";
 
 
 // MEI key signatures: positive = sharps, negative = flats
@@ -2189,10 +2189,13 @@ const generateTempoElement = (tempo: Tempo, indent: string, staff: number = 1): 
 	}
 
 	// Add BPM if available
+	// midi.bpm is quarter notes per minute (Verovio plays from it), so a dotted or
+	// non-quarter beat is converted; mm/mm.unit/mm.dots keep the written marking.
 	if (bpm) {
-		attrs += ` midi.bpm="${bpm}"`;
+		attrs += ` midi.bpm="${quarterBpm({ ...tempo, bpm })}"`;
 		if (tempo.beat) {
 			attrs += ` mm="${bpm}" mm.unit="${tempo.beat.division}"`;
+			if (tempo.beat.dots) attrs += ` mm.dots="${tempo.beat.dots}"`;
 		}
 	}
 
@@ -2204,7 +2207,7 @@ const generateTempoElement = (tempo: Tempo, indent: string, staff: number = 1): 
 	if (tempo.beat && tempo.bpm) {
 		const beatSymbol = tempo.beat.division === 4 ? '♩' : tempo.beat.division === 2 ? '𝅗𝅥' : '♪';
 		if (content) content += ' ';
-		content += `${beatSymbol} = ${tempo.bpm}`;
+		content += `${beatSymbol}${'.'.repeat(tempo.beat.dots || 0)} = ${tempo.bpm}`;
 	}
 
 	if (content) {

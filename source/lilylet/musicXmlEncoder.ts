@@ -50,7 +50,7 @@ import {
 import { parseStaffLayout, StaffGroup, StaffGroupType } from "./staffLayout";
 
 import { clefBaseName, clefSuffixSemitones, clefSuffixTransposition } from "./clefTransposition";
-import { tremoloWrittenDuration, tremoloStrokes } from "./tremolo";
+import { tremoloWrittenDuration, tremoloStrokes, quarterBpm } from "./tremolo";
 
 
 // === Constants and Reverse Mappings ===
@@ -773,7 +773,7 @@ const encodeTempo = (tempo: Tempo, level: number): string => {
 	xml += `${indent(level + 1)}</direction-type>\n`;
 
 	if (tempo.bpm) {
-		xml += `${indent(level + 1)}<sound tempo="${tempo.bpm}"/>\n`;
+		xml += `${indent(level + 1)}<sound tempo="${quarterBpm(tempo)}"/>\n`;
 	}
 
 	xml += `${indent(level)}</direction>\n`;
