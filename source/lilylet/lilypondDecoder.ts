@@ -665,10 +665,104 @@ const hoistGroupDeclarations = (root: any): void => {
 };
 
 
+// The onset tick (absolute, from the lotus term) of a note/rest/tuplet event,
+// as recorded in `eventTick` during decoding. A tuplet/times takes the tick of
+// its first inner note or rest. Returns undefined when nothing carries one.
+const onsetTickOf = (ev: any, eventTick: WeakMap<object, number>): number | undefined => {
+	if (ev.type === 'note' || ev.type === 'rest' || ev.type === 'tremolo')
+		return eventTick.get(ev);
+	if (ev.type === 'tuplet' || ev.type === 'times') {
+		for (const inner of ev.events || []) {
+			const t = onsetTickOf(inner, eventTick);
+			if (t !== undefined) return t;
+		}
+	}
+	return undefined;
+};
+
+
+// Length of a decoded event in lotus ticks (a whole note = 1920). Honors dots and
+// a duration multiplier (Duration.tuplet on a note), and sums a tuplet/times block
+// scaled by its ratio. Used only to find where one event ends when splitting a
+// flattened `<< … >>`.
+const EVENT_WHOLE_TICKS = 1920;
+const eventDurationTicks = (ev: any): number => {
+	if (ev.type === 'note' || ev.type === 'rest') {
+		if (ev.type === 'note' && ev.grace) return 0;	// grace notes take no measure time
+		const d = ev.duration;
+		if (!d || !d.division) return 0;
+		let t = EVENT_WHOLE_TICKS / d.division;
+		if (d.dots) t *= 2 - Math.pow(2, -d.dots);
+		if (d.tuplet) t *= d.tuplet.numerator / d.tuplet.denominator;
+		return t;
+	}
+	if (ev.type === 'tuplet' || ev.type === 'times') {
+		const r = ev.ratio || { numerator: 1, denominator: 1 };
+		let sum = 0;
+		for (const inner of ev.events || []) sum += eventDurationTicks(inner);
+		return sum * r.numerator / r.denominator;
+	}
+	return 0;
+};
+
+
+/**
+ * Split a voice's event stream into the parallel branches of a `<< … >>` that
+ * lotus flattened into one sequence.
+ *
+ * lotus runs each branch of a `<< A B >>` inside a single Voice as a clone that
+ * restarts at the branch's start tick, then merges. Its listener fires on every
+ * branch's notes in document order, so the decoder appends B right after A and
+ * the two stop overlapping. Within one measure a branch restart is the only place
+ * a note begins BEFORE the previous note ended (an ordinary voice is sequential —
+ * each note begins exactly where the last one ended), so that is the cut. Each
+ * branch becomes its own voice on the same staff, which is how the passage is
+ * notated (and how a `\\`-split lilylet voice reads).
+ *
+ * Leading context / markup / grace events attach to the next timed event's
+ * branch; a stream with no restart is returned unchanged.
+ */
+const splitParallelBranches = (events: Event[], eventTick: WeakMap<object, number>): Event[][] => {
+	const isTimed = (e: any): boolean =>
+		(e.type === 'note' && !e.grace) || e.type === 'rest' ||
+		e.type === 'tuplet' || e.type === 'times' || e.type === 'tremolo';
+
+	const branches: Event[][] = [];
+	let current: Event[] = [];
+	let pending: Event[] = [];	// leading context / grace / markup for the next timed event
+	let lastEnd = -Infinity;
+	let sawBackward = false;
+
+	for (const ev of events) {
+		if (!isTimed(ev)) { pending.push(ev); continue; }
+		const tick = onsetTickOf(ev, eventTick);
+		if (tick !== undefined && tick < lastEnd) {
+			branches.push(current);
+			current = [];
+			lastEnd = -Infinity;
+			sawBackward = true;
+		}
+		current.push(...pending, ev);
+		pending = [];
+		if (tick !== undefined) lastEnd = tick + eventDurationTicks(ev);
+	}
+	current.push(...pending);
+	branches.push(current);
+
+	return sawBackward ? branches : [events];
+};
+
+
 // Parse a LilyPond document to measures
 const parseLilyDocument = (lilyDocument: lilyParser.LilyDocument): ParsedMeasure[] => {
 	const measureMap = new Map<number, ParsedMeasure>();
 	const staffNames: string[] = [];
+
+	// Onset tick (absolute, from the lotus term) of each note/rest event we emit.
+	// Used only to split a flattened `<< … >>` back into parallel voices — see
+	// splitParallelBranches. A WeakMap keeps the tick off the event object, so it
+	// never leaks into the decoded document.
+	const eventTick = new WeakMap<object, number>();
 
 	// Must run before interpret(), which is what builds the tracks and splits measures.
 	hoistGroupDeclarations((lilyDocument as any).root);
@@ -940,6 +1034,7 @@ const parseLilyDocument = (lilyDocument: lilyParser.LilyDocument): ParsedMeasure
 									duration: convertDuration(term.durationValue),
 									pitch: pitches[0],  // Use first pitch for positioning
 								};
+								eventTick.set(restEvent, (term as any)._tick);
 								voice.events.push(restEvent);
 							} else {
 								const { marks, harmonyText } = parsePostEvents(term.post_events);
@@ -967,6 +1062,7 @@ const parseLilyDocument = (lilyDocument: lilyParser.LilyDocument): ParsedMeasure
 									noteEvent.marks = marks;
 								}
 
+								eventTick.set(noteEvent, (term as any)._tick);
 								voice.events.push(noteEvent);
 
 								// Add harmony event if detected (chord symbol encoded as \bold markup)
@@ -996,6 +1092,7 @@ const parseLilyDocument = (lilyDocument: lilyParser.LilyDocument): ParsedMeasure
 								invisible: term.isSpacer || undefined,
 							};
 
+							eventTick.set(restEvent, (term as any)._tick);
 							voice.events.push(restEvent);
 						}
 					}
@@ -1289,12 +1386,25 @@ const parseLilyDocument = (lilyDocument: lilyParser.LilyDocument): ParsedMeasure
 		}
 	});
 
-	// Filter out empty voices and convert to array, sorted by measure number
+	// Filter out empty voices and convert to array, sorted by measure number.
+	// A voice that flattened a `<< … >>` is split into one voice per branch
+	// (same staff), which is how the passage is notated.
 	const measures = Array.from(measureMap.entries())
 		.sort(([a], [b]) => a - b)
 		.map(([, measure]) => measure);
 	for (const measure of measures) {
-		measure.voices = measure.voices.filter(Boolean);
+		const expanded: ParsedVoice[] = [];
+		for (const voice of measure.voices) {
+			if (!voice) continue;
+			const branches = splitParallelBranches(voice.events, eventTick);
+			if (branches.length <= 1) {
+				expanded.push(voice);
+			} else {
+				for (const events of branches)
+					expanded.push({ staff: voice.staff, partIndex: voice.partIndex, events });
+			}
+		}
+		measure.voices = expanded;
 	}
 
 	return measures;
