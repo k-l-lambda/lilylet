@@ -312,12 +312,44 @@ const convertPitch = (phonetStep: number, alterValue: number, octave: number): P
 };
 
 
-// Convert LilyPond duration to Lilylet duration
+/**
+ * The duration multiplier a LilyPond duration carries, as a reduced fraction.
+ *
+ * `c4*3/2` lengthens the note by 3/2 without changing how it is written, and the
+ * multiplier is part of the duration a following bare note inherits (lotus hands
+ * back the same Duration term, so `gf8*3/2[ f d ef]` gives all four notes the
+ * multiplier). Returns undefined when there is none.
+ */
+const durationMultiplier = (duration: any): Fraction | undefined => {
+	const multipliers: string[] | undefined = duration?.multipliers;
+	if (!multipliers || multipliers.length === 0) return undefined;
+	let num = 1, den = 1;
+	for (const m of multipliers) {
+		const parts = String(m).trim().match(/^(\d+)(?:\s*\/\s*(\d+))?$/);
+		if (!parts) return undefined;	// unparsable — treat as no multiplier
+		num *= parseInt(parts[1], 10);
+		den *= parts[2] ? parseInt(parts[2], 10) : 1;
+	}
+	if (den === 0) return undefined;
+	const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+	const g = gcd(num, den) || 1;
+	num /= g; den /= g;
+	if (num === den) return undefined;	// *1, *2/2 — nothing to carry
+	return { numerator: num, denominator: den };
+};
+
+
+// Convert LilyPond duration to Lilylet duration. A `*n/m` multiplier becomes the
+// duration's time-modification ratio, which is how lilylet scales a written
+// duration (see Duration.tuplet / calculateDuration).
 const convertDuration = (duration: any): Duration => {
-	return {
+	const result: Duration = {
 		division: Math.pow(2, duration.division),
 		dots: duration.dots || 0,
 	};
+	const multiplier = durationMultiplier(duration);
+	if (multiplier) result.tuplet = multiplier;
+	return result;
 };
 
 
@@ -562,10 +594,84 @@ const parsePostEvents = (postEvents: any[]): PostEventResult => {
 };
 
 
+// Context declarations that belong to a whole Staff / StaffGroup rather than to one
+// voice. `\time` and `\partial` set the measure length, `\key` the key signature.
+const isGroupDeclaration = (term: any): boolean =>
+	term instanceof lilyParser.LilyTerms.TimeSignature ||
+	term instanceof lilyParser.LilyTerms.KeySignature ||
+	term instanceof lilyParser.LilyTerms.Partial;
+
+/**
+ * Push a staff- or group-level `\time` / `\key` / `\partial` down into every voice
+ * music block it governs.
+ *
+ * lotus interprets each `\new Voice` body as its own track, and a track's
+ * TrackContext only sees the terms inside that body. A declaration written as a
+ * sibling of the voices —
+ *
+ *     \new Staff = "upper" << \key df \major \time 9/8 \new Voice { … } … >>
+ *
+ * — therefore never reaches them, so every track keeps the default 4/4 measure
+ * span. On a 9/8 score that splits the music into 4/4 bars: Clair de Lune came
+ * out as 81 measures instead of 72, with notes drifting across barlines and no
+ * key or time signature anywhere in the output.
+ *
+ * Declarations accumulate down the tree (a `\time` on a PianoStaff reaches the
+ * voices of each staff inside it) and are prepended, so a voice's own leading
+ * `\time` still wins. Each voice gets its own clone: lotus stamps `_measure` and
+ * `_tick` onto the terms it executes, so a shared term would carry one track's
+ * state into the next.
+ */
+const hoistGroupDeclarations = (root: any): void => {
+	const T = lilyParser.LilyTerms;
+
+	const descend = (term: any, inherited: any[]): void => {
+		if (!term || typeof term !== 'object') return;
+
+		if (term instanceof T.MusicBlock) {
+			if (inherited.length > 0)
+				term.body = [...inherited.map(d => d.clone()), ...term.body];
+			// A nested `\new Voice` cannot appear inside a music block we just seeded,
+			// and seeding twice would restate the same declarations.
+			return;
+		}
+
+		// A simultaneous list (or a \score block body) may declare for its siblings.
+		const siblings: any[] | undefined =
+			term instanceof T.SimultaneousList ? term.list :
+			(term instanceof T.Block && term.head === '\\score') ? term.body :
+			undefined;
+		if (siblings) {
+			const own = siblings.filter(isGroupDeclaration);
+			const next = own.length > 0 ? [...inherited, ...own] : inherited;
+			for (const item of siblings)
+				if (!isGroupDeclaration(item)) descend(item, next);
+			return;
+		}
+
+		if (term instanceof T.ContextedMusic) {
+			descend(term.body, inherited);
+			return;
+		}
+
+		for (const key of ['body', 'list', 'sections', 'music', 'value']) {
+			const value = term[key];
+			if (Array.isArray(value)) value.forEach(item => descend(item, inherited));
+			else if (value && typeof value === 'object') descend(value, inherited);
+		}
+	};
+
+	descend(root, []);
+};
+
+
 // Parse a LilyPond document to measures
 const parseLilyDocument = (lilyDocument: lilyParser.LilyDocument): ParsedMeasure[] => {
 	const measureMap = new Map<number, ParsedMeasure>();
 	const staffNames: string[] = [];
+
+	// Must run before interpret(), which is what builds the tracks and splits measures.
+	hoistGroupDeclarations((lilyDocument as any).root);
 
 	const interpreter = lilyDocument.interpret();
 
@@ -605,13 +711,38 @@ const parseLilyDocument = (lilyDocument: lilyParser.LilyDocument): ParsedMeasure
 		return _seqPart;
 	});
 
+	// Staff names in track order. A `\change Staff = "lower"` may name a staff whose
+	// own track has not been visited yet, so the whole table has to exist before any
+	// track is walked. Each track appends its own name anyway (appendStaff below), so
+	// this only makes the same list available earlier.
+	for (const track of interpreter.layoutMusic.musicTracks) {
+		const name: string | undefined = (track as any).contextDict?.Staff;
+		if (name && !staffNames.includes(name)) staffNames.push(name);
+	}
+
+	/**
+	 * Resolve a `\change Staff = "..."` target to a lilylet staff number.
+	 *
+	 * Three spellings, matching parseStaffName below: a bare number ("2"), a
+	 * part-qualified name ("1_2" = part 1, staff 2), and a declared staff name
+	 * ("upper", "lower"), resolved by its position among the score's staves.
+	 * A name belonging to no staff is left unresolved — guessing a number from it
+	 * would move notes to a staff the writer never named.
+	 */
+	const resolveStaffTarget = (raw: string): number | undefined => {
+		const qualified = raw.match(/^(\d+)_(\d+)$/);
+		if (qualified) return parseInt(qualified[2], 10);
+		if (/^\d+$/.test(raw)) return parseInt(raw, 10);
+		const index = staffNames.indexOf(raw);
+		return index >= 0 ? index + 1 : undefined;
+	};
+
 	interpreter.layoutMusic.musicTracks.forEach((track, vi) => {
 		const appendStaff = (staffName: string): void => {
 			if (!staffNames.includes(staffName)) {
 				staffNames.push(staffName);
 			}
 		};
-
 		// Parse staff name to extract partIndex and staff number
 		// Format: "partIndex_staffIndex" (e.g., "1_1", "1_2", "2_1")
 		// Falls back to positional ordering for non-numeric names (e.g., "upper"→1, "lower"→2)
@@ -853,7 +984,11 @@ const parseLilyDocument = (lilyDocument: lilyParser.LilyDocument): ParsedMeasure
 					else if (term instanceof lilyParser.LilyTerms.Rest) {
 						// Ignore spacer rests inside grace contexts (e.g. \acciaccatura s8,
 						// \grace s4 — these are notation-only placeholders with no musical content)
-						if (!(term.isSpacer && context.inGrace)) {
+						// and zero-length ones (`s8*0`, written only to hang a dynamic or a
+						// hairpin end on an exact moment): lilylet has no zero duration, and
+						// writing the multiplier off would make the rest consume real time.
+						const zeroLength = durationMultiplier(term.durationValue)?.numerator === 0;
+						if (!(term.isSpacer && context.inGrace) && !zeroLength) {
 							const restEvent: RestEvent = {
 								type: 'rest',
 								duration: convertDuration(term.durationValue),
@@ -921,13 +1056,10 @@ const parseLilyDocument = (lilyDocument: lilyParser.LilyDocument): ParsedMeasure
 				else if (term instanceof lilyParser.LilyTerms.Change) {
 					const assignment = (term as any).args?.[0];
 					if (assignment?.key === 'Staff') {
-						// exp is like '"2"' — strip surrounding quotes then parse strictly
+						// exp is like '"2"' — strip surrounding quotes, then resolve
 						const exp: string = assignment?.value?.exp ?? '';
-						const raw = exp.replace(/^"|"$/g, '');
-						// Only accept pure integer staff names (e.g. "1", "2")
-						// Reject compound names like "1_2", "RH", "LH"
-						const staffNum = /^\d+$/.test(raw) ? parseInt(raw, 10) : NaN;
-						if (!isNaN(staffNum)) {
+						const staffNum = resolveStaffTarget(exp.replace(/^"|"$/g, ''));
+						if (staffNum !== undefined) {
 							voice.events.push({ type: 'context', staff: staffNum } as any);
 						}
 					}
