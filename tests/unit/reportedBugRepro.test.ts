@@ -103,10 +103,11 @@ console.log('\n3. clefs-transpose-octave-glyph.lyl — octave clefs draw the 8 a
 
 	// Every clef the fixture declares, in order: staffDef first, then inline <clef>s.
 	const clefs = [
-		...[...mei.matchAll(/<staffDef\b[^>]*clef\.shape="[^"]*"[^>]*>/g)].slice(0, 1).map(m => ({
-			dis: attr(m[0], 'clef.dis'), place: attr(m[0], 'clef.dis.place'), semi: attr(m[0], 'trans.semi'),
-		})),
-		...[...mei.matchAll(/<clef\b[^>]*>/g)].map(m => ({ dis: attr(m[0], 'dis'), place: attr(m[0], 'dis.place'), semi: undefined })),
+		// A clef change at a measure start is a between-measure <staffDef>; one
+		// inside a measure is an inline <clef>. Both, in document order.
+		...[...mei.matchAll(/<staffDef\b[^>]*clef\.shape="[^"]*"[^>]*>|<clef\b[^>]*>/g)].map(m => m[0].startsWith('<staffDef')
+			? { dis: attr(m[0], 'clef.dis'), place: attr(m[0], 'clef.dis.place'), semi: attr(m[0], 'trans.semi') }
+			: { dis: attr(m[0], 'dis'), place: attr(m[0], 'dis.place'), semi: undefined }),
 	];
 	const want = [
 		{ clef: 'treble_8', dis: '8', place: 'below' },

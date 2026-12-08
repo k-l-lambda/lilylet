@@ -49,8 +49,12 @@ const main = async (): Promise<void> => {
 		const sd = (mei.match(/<staffDef\b[^>]*>/) || [''])[0];
 		assert(attr(sd, 'clef.shape') === 'C' && attr(sd, 'clef.line') === '4',
 			`staffDef clef.shape="C" clef.line="4" (got ${attr(sd, 'clef.shape')}${attr(sd, 'clef.line')})`);
+		// m2 opens with \clef "treble": a measure-start change is a between-measure
+		// <staffDef>, the later \clef "tenor" is an inline <clef>.
+		const staffDefs = [...mei.matchAll(/<staffDef\b[^>]*>/g)].slice(1).map(m => `${attr(m[0], 'clef.shape')}${attr(m[0], 'clef.line')}`);
+		assert(JSON.stringify(staffDefs) === JSON.stringify(['G2']), `m2 staffDef clef G2 (got ${staffDefs.join(', ')})`);
 		const inline = [...mei.matchAll(/<clef\b[^>]*>/g)].map(m => `${attr(m[0], 'shape')}${attr(m[0], 'line')}`);
-		assert(JSON.stringify(inline) === JSON.stringify(['G2', 'C4']), `inline clefs G2, C4 (got ${inline.join(', ')})`);
+		assert(JSON.stringify(inline) === JSON.stringify(['C4']), `inline clef C4 (got ${inline.join(', ')})`);
 		const octs = [...mei.matchAll(/<note\b[^>]*>/g)].map(m => `${attr(m[0], 'pname')}${attr(m[0], 'oct')}`);
 		assert(octs[0] === 'c4' && octs[2] === 'c4' && octs[3] === 'c4', `middle C stays c4 (got ${octs.join(' ')})`);
 	}

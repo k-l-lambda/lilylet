@@ -2219,33 +2219,39 @@ const generateTempoElement = (tempo: Tempo, indent: string, staff: number = 1): 
 // Clef state for cross-measure clef tracking - maps staff number to current clef
 type ClefState = Record<number, Clef>;
 
-// The clef governing a measure's sounding pitch on one global staff: the clef
-// carried in from the previous measure, overridden by a leading clef change that
-// appears before the first note/rest in the measure (the normal boundary-change
-// case). A clef change occurring *after* notes does not retune this measure — it
-// becomes the carried clef for the next measure via clefState. This per-measure
-// granularity matches what Verovio honors for MIDI: a transposition change takes
-// effect only via a between-measure <scoreDef>/<staffDef trans.*>, never from a
-// mid-measure <clef> element.
-const measureStartClef = (measure: Measure, globalStaff: number, partInfos: PartInfo[], carriedClef?: string): string | undefined => {
-	let active = carriedClef;
+// The leading clef change of a measure, per global staff: a \clef that appears
+// before the first note/rest of its voice, attributed to the staff the voice is
+// on at that point (a leading \staff switch moves it). A clef change occurring
+// *after* notes is a mid-measure change; it stays a <clef> element in its layer
+// and becomes the carried clef for the next measure via clefState.
+//
+// Leading changes are emitted as a between-measure <scoreDef>/<staffDef>, never
+// as a layer <clef>, for two reasons:
+//   - Verovio scopes a layer <clef> to that layer only. With the change written
+//     in voice 1 alone, voice 2 kept the previous clef and was drawn at the
+//     wrong staff position.
+//   - Verovio applies a transposition (trans.*) only from <staffDef>, never from
+//     a mid-measure <clef> element.
+const measureLeadingClefs = (measure: Measure, partInfos: PartInfo[]): Record<number, string> => {
+	const leading: Record<number, string> = {};
 	for (let pi = 0; pi < measure.parts.length; pi++) {
 		const partOffset = partInfos[pi]?.staffOffset || 0;
 		for (const voice of measure.parts[pi].voices) {
-			if ((partOffset + (voice.staff || 1)) !== globalStaff) continue;
+			let staff = voice.staff || 1;
 			for (const event of voice.events) {
 				if (event.type === 'note' || event.type === 'rest' ||
 					event.type === 'tuplet' || event.type === 'times' || event.type === 'tremolo') {
-					break; // notes have started; a later clef change governs the next measure
+					break; // notes have started; a later clef change is mid-measure
 				}
 				if (event.type === 'context') {
 					const ctx = event as ContextChange;
-					if (ctx.clef) active = ctx.clef;
+					if (ctx.staff !== undefined) staff = ctx.staff;
+					if (ctx.clef) leading[partOffset + staff] = ctx.clef;
 				}
 			}
 		}
 	}
-	return active;
+	return leading;
 };
 
 
@@ -3380,27 +3386,32 @@ const encode = (doc: LilyletDoc, options: MEIEncoderOptions = {}): string => {
 				mei += `${indent}${indent}${indent}${indent}${indent}${indent}<scoreDef xml:id="${generateId('scoredef')}"${meterSymAttr} meter.count="${currentTimeNum}" meter.unit="${currentTimeDen}"${meterVisAttr} />\n`;
 			}
 		}
-		// Check for a written→sounding transposition change at this measure
-		// boundary and mirror it into MIDI. Verovio applies att.transposition only
-		// from <staffDef>, never from a mid-measure <clef>, so a change of
-		// transposing clef must be re-declared via a between-measure <scoreDef>.
-		// We emit only the staves whose transposition actually changed (a partial
-		// <staffGrp> leaves the others' state intact), using explicit "0,0" to
-		// clear a prior transposition when a transposing clef is replaced by a
-		// plain one. mi === 0 is already covered by the leading <scoreDef>.
+		// Re-declare a staff's clef at this measure boundary when the measure opens
+		// with a clef change (see measureLeadingClefs), or when its written→sounding
+		// transposition changes. We emit only the staves that changed (a partial
+		// <staffGrp> leaves the others' state intact). trans.* is stated whenever
+		// it changed, using explicit "0,0" to clear a prior transposition when a
+		// transposing clef is replaced by a plain one, and whenever it is non-zero.
+		// The clef is stored into clefState before the measure is encoded, so the
+		// layers see it as already active and do not repeat it as a <clef>.
+		// mi === 0 is already covered by the leading <scoreDef>.
 		if (mi > 0) {
 			const changed: string[] = [];
+			const leading = measureLeadingClefs(measure, partInfos);
 			for (let si = 1; si <= totalStaves; si++) {
-				const startClef = measureStartClef(measure, si, partInfos, clefState[si]);
+				const startClef = leading[si] ?? clefState[si];
 				if (startClef === undefined) continue;
 				const t = clefTransOf(startClef);
 				const key = `${t.diat},${t.semi}`;
-				if (transState[si] === undefined) { transState[si] = key; continue; }
-				if (key !== transState[si]) {
-					transState[si] = key;
-					// Always state trans.* explicitly: "0,0" is what clears a prior one.
-					const clefAttrs = staffDefClefAttrs(startClef).replace(/ trans\.diat="[^"]*" trans\.semi="[^"]*"/, '');
-					changed.push(`${indent}${indent}${indent}${indent}${indent}${indent}${indent}${indent}<staffDef xml:id="${generateId('staffdef')}" n="${si}" lines="5" ${clefAttrs} trans.diat="${t.diat}" trans.semi="${t.semi}" />`);
+				const transChanged = transState[si] !== undefined && key !== transState[si];
+				// A staff with no clef of its own is declared treble in the leading <staffDef>.
+				const clefChanged = startClef !== (clefState[si] ?? Clef.treble);
+				transState[si] = key;
+				clefState[si] = startClef as Clef;
+				if (clefChanged || transChanged) {
+					let clefAttrs = staffDefClefAttrs(startClef).replace(/ trans\.diat="[^"]*" trans\.semi="[^"]*"/, '');
+					if (transChanged || key !== '0,0') clefAttrs += ` trans.diat="${t.diat}" trans.semi="${t.semi}"`;
+					changed.push(`${indent}${indent}${indent}${indent}${indent}${indent}${indent}${indent}<staffDef xml:id="${generateId('staffdef')}" n="${si}" lines="5" ${clefAttrs} />`);
 				}
 			}
 			if (changed.length > 0) {
