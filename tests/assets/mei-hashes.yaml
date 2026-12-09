@@ -199,6 +199,7 @@ octaves-higher-octave.lyl: cb20beb8b5d63823f480f3093625c1e1
 octaves-lower-octave.lyl: 07edfd96621b1b1b7a5aa0fed55e6a75
 octaves-ottava-cross-measure.lyl: 4bf4a16393f45a8caae68e91587c8408
 octaves-ottava-cross-measure2.lyl: 535bf109a94e630a307b03a2f114a0fc
+octaves-ottava-cross-staves.lyl: 29854f72813f746703ce5ca0cc211072
 octaves-ottava-down.lyl: 2d5ae5107edfb3ceeeb22d4abca3a471
 octaves-ottava-over-tuplet.lyl: 65013ba724561c3514e07237fdc541ae
 octaves-ottava-sequential-cross-measure.lyl: 908c2b3655cd165f0551743de5b2ceb9

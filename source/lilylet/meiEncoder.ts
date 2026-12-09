@@ -1445,7 +1445,7 @@ const getEventBeamMarks = (event: NoteEvent | RestEvent | TupletEvent | TimesEve
 };
 
 // Encode a layer (voice)
-const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePitches: Pitch[] = [], keyFifths: number = 0, initialClef?: Clef, initialSlurs: { startId: string; token?: string }[] = [], initialHairpin: { form: 'cres' | 'dim'; startId: string } | null = null, initialOctave: PendingOctave | null = null, initialGliss: string | null = null, staffOffset: number = 0, staffOttava: { points: { tick: number; sub: number; shift: number }[]; initial: number } | null = null): LayerResult => {
+const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePitches: Pitch[] = [], keyFifths: number = 0, initialClef?: Clef, initialSlurs: { startId: string; token?: string }[] = [], initialHairpin: { form: 'cres' | 'dim'; startId: string } | null = null, initialOctave: PendingOctave | null = null, initialGliss: string | null = null, staffOffset: number = 0, staffOttavaMap: Record<number, { points: { tick: number; sub: number; shift: number }[]; initial: number }> | null = null): LayerResult => {
 	const layerId = generateId("layer");
 	let xml = `${indent}<layer xml:id="${layerId}" n="${layerN}">\n`;
 
@@ -1474,10 +1474,14 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 	let currentOctave: { dis: 8 | 15; disPlace: 'above' | 'below'; startId: string; continued?: boolean; emitted?: boolean; endToken?: string; endFallbackId?: string } | null =
 		initialOctave ? { dis: initialOctave.dis, disPlace: initialOctave.disPlace, startId: initialOctave.startId, continued: initialOctave.continued, emitted: initialOctave.emitted, endToken: initialOctave.endToken, endFallbackId: initialOctave.endFallbackId } : null;
 	let pendingOttava: number | null = null;  // Track ottava to apply to next note
-	// `\ottava` is staff-scoped: when a staff timeline is supplied every voice on
+	// `\ottava` is staff-scoped: when per-staff timelines are supplied every voice on
 	// the staff takes its shift from it (see encodeStaff), not only the voice that
-	// wrote the command. Without one, fall back to the voice's own carried state.
-	let currentOttavaShift: number = staffOttava ? staffOttava.initial : (initialOctave?.shift || 0);
+	// wrote the command. A cross-staff note printed on another staff takes THAT
+	// staff's shift, so the schedule is selected by the event's display staff.
+	// Without any timeline, fall back to the voice's own carried state.
+	let currentOttavaShift: number = staffOttavaMap
+		? (staffOttavaMap[(voice.staff || 1) + staffOffset]?.initial ?? 0)
+		: (initialOctave?.shift || 0);
 	let ottavaTick = 0;  // Onset of the event being encoded, for the staff timeline
 	let ottavaSub = 0;  // Index among same-onset events (grace notes / context changes don't advance time)
 	let lastNoteId: string | null = null;  // Track last note id for ending ottava spans
@@ -1494,16 +1498,20 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 	// Apply a pending ottava's pitch shift before the event's notes are encoded.
 	// With a staff timeline the shift comes from there instead (staff-scoped).
 	const applyPendingOttavaShift = (): void => {
-		if (staffOttava) return;
+		if (staffOttavaMap) return;
 		if (pendingOttava !== null && pendingOttava !== 0) currentOttavaShift = pendingOttava;
 	};
-	// Shift in force at the current onset, from the staff-wide schedule. Events that
-	// don't advance time (grace notes, a `\ottava` command itself) share an onset, so
-	// their stream order matters: a command only affects events written after it.
+	// Shift in force at the current onset, from the schedule of the staff the event
+	// is printed on (a cross-staff note belongs to its display staff for `\ottava`).
+	// Events that don't advance time (grace notes, a `\ottava` command itself) share
+	// an onset, so their stream order matters: a command only affects events written
+	// after it.
 	const applyStaffOttavaShift = (): void => {
-		if (!staffOttava) return;
-		let shift = staffOttava.initial;
-		for (const p of staffOttava.points) {
+		if (!staffOttavaMap) return;
+		const schedule = staffOttavaMap[currentStaff + staffOffset] || staffOttavaMap[(voice.staff || 1) + staffOffset];
+		if (!schedule) return;
+		let shift = schedule.initial;
+		for (const p of schedule.points) {
 			if (p.tick < ottavaTick || (p.tick === ottavaTick && p.sub <= ottavaSub)) shift = p.shift;
 			else break;
 		}
@@ -1924,14 +1932,14 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 						// continued by a subsequent ottava command with the same value.
 						// The shift at this point comes from the staff timeline when one
 						// is supplied; only the span (8va line) is this voice's business.
-						if (!staffOttava) currentOttavaShift = 0;  // Reset the shift (will be restored if continued)
+						if (!staffOttavaMap) currentOttavaShift = 0;  // Reset the shift (will be restored if continued)
 					} else {
 						// Check if this continues an existing span (same value)
 						const dis: 8 | 15 = Math.abs(ctx.ottava) === 2 ? 15 : 8;
 						const disPlace: 'above' | 'below' = ctx.ottava > 0 ? 'above' : 'below';
 						if (currentOctave && currentOctave.dis === dis && currentOctave.disPlace === disPlace) {
 							// Continuation - restore the shift and let the existing 8va line reach this measure's first note
-							if (!staffOttava) currentOttavaShift = ctx.ottava;
+							if (!staffOttavaMap) currentOttavaShift = ctx.ottava;
 						} else {
 							// Different value - start new ottava span (will be applied to next note)
 							// If there's an existing span with different value, it will be closed when the note is processed
@@ -2099,8 +2107,35 @@ interface StaffResult {
 	endingClef?: Clef;  // For cross-measure clef tracking
 }
 
+// Shift schedule of one staff's `\ottava` commands, merged across its voices.
+type OttavaSchedule = { points: { tick: number; sub: number; shift: number }[]; initial: number };
+
+// Merge every voice's ottava changes into one onset-based schedule, seeded by the
+// shift carried from the previous measure. `sub` is the index among same-onset
+// events (only grace notes may order events within an onset).
+const buildOttavaSchedule = (voices: Voice[], staffN: number, ottavaState: OttavaState): OttavaSchedule => {
+	const points: { tick: number; sub: number; shift: number }[] = [];
+	for (const voice of voices) {
+		let tick = 0;
+		let sub = 0;
+		for (const ev of voice.events) {
+			if (ev.type === 'context' && (ev as ContextChange).ottava !== undefined) {
+				points.push({ tick, sub, shift: (ev as ContextChange).ottava as number });
+			}
+			const dur = eventTicks(ev);
+			if (dur > 0) { tick += dur; sub = 0; }
+			else if (ev.type === 'note' && (ev as NoteEvent).grace) sub++;
+		}
+	}
+	points.sort((a, b) => a.tick - b.tick || a.sub - b.sub);
+	const carried = voices
+		.map((_, i) => ottavaState[`${staffN}-${i + 1}`])
+		.find((o): o is PendingOctave => !!o);
+	return { points, initial: carried ? carried.shift : 0 };
+};
+
 // Encode a staff
-const encodeStaff = (voices: Voice[], staffN: number, indent: string, tieState: TieState = {}, slurState: SlurState = {}, hairpinState: HairpinState = {}, ottavaState: OttavaState = {}, keyFifths: number = 0, initialClef?: Clef, glissState: GlissState = {}, staffOffset: number = 0): StaffResult => {
+const encodeStaff = (voices: Voice[], staffN: number, indent: string, tieState: TieState = {}, slurState: SlurState = {}, hairpinState: HairpinState = {}, ottavaState: OttavaState = {}, keyFifths: number = 0, initialClef?: Clef, glissState: GlissState = {}, staffOffset: number = 0, staffOttavaMap: Record<number, OttavaSchedule> | null = null): StaffResult => {
 	const staffId = generateId("staff");
 	let xml = `${indent}<staff xml:id="${staffId}" n="${staffN}">\n`;
 	const allHairpins: HairpinSpan[] = [];
@@ -2137,28 +2172,10 @@ const encodeStaff = (voices: Voice[], staffN: number, indent: string, tieState: 
 		xml += `${indent}    <layer xml:id="${generateId('layer')}" n="1" />\n`;
 	} else {
 		// `\ottava` is staff-scoped in LilyPond: a change written in one voice sounds
-		// for every voice on the staff (and is drawn once). Merge every voice's
-		// ottava changes into one onset-based schedule, seeded by the shift carried
-		// from the previous measure, and hand it to every layer for pitch encoding.
-		const ottavaPoints: { tick: number; sub: number; shift: number }[] = [];
-		for (const voice of voices) {
-			let tick = 0;
-			let sub = 0;  // index among same-onset events, for stream order within a tick
-			for (const ev of voice.events) {
-				if (ev.type === 'context' && (ev as ContextChange).ottava !== undefined) {
-					ottavaPoints.push({ tick, sub, shift: (ev as ContextChange).ottava as number });
-				}
-				const dur = eventTicks(ev);
-				// Only grace notes order events within an onset; context changes don't.
-				if (dur > 0) { tick += dur; sub = 0; }
-				else if (ev.type === 'note' && (ev as NoteEvent).grace) sub++;
-			}
-		}
-		ottavaPoints.sort((a, b) => a.tick - b.tick || a.sub - b.sub);
-		const carriedOctave = voices
-			.map((_, i) => ottavaState[`${staffN}-${i + 1}`])
-			.find((o): o is PendingOctave => !!o);
-		const staffOttava = { points: ottavaPoints, initial: carriedOctave ? carriedOctave.shift : 0 };
+		// for every voice on the staff (and is drawn once). The measure builds one
+		// schedule per staff (see encodeMeasure) so a cross-staff note printed on
+		// another staff can take THAT staff's shift; fall back to this staff alone.
+		const staffOttava = staffOttavaMap || { [staffN]: buildOttavaSchedule(voices, staffN, ottavaState) };
 
 		voices.forEach((voice, vi) => {
 			const layerN = vi + 1;
@@ -2458,11 +2475,19 @@ const encodeMeasure = (measure: Measure, measureN: number, indent: string, total
 		}
 	}
 
+	// `\ottava` is staff-scoped AND a note follows the staff it is PRINTED on, so a
+	// cross-staff note under another staff's `\ottava` takes that staff's shift.
+	// Build every staff's schedule up front and hand the whole map to each layer.
+	const staffOttavaMap: Record<number, OttavaSchedule> = {};
+	for (let si = 1; si <= totalStaves; si++) {
+		staffOttavaMap[si] = buildOttavaSchedule(voicesByStaff[si] || [], si, ottavaState);
+	}
+
 	// Encode each staff, passing and updating tie state, slur state, hairpin state, ottava state and clef state
 	for (let si = 1; si <= totalStaves; si++) {
 		const voices = voicesByStaff[si] || [];
 		const initialClef = clefState[si];
-		const result = encodeStaff(voices, si, indent + '    ', tieState, slurState, hairpinState, ottavaState, keyFifths, initialClef, glissState, staffOffsets[si] || 0);
+		const result = encodeStaff(voices, si, indent + '    ', tieState, slurState, hairpinState, ottavaState, keyFifths, initialClef, glissState, staffOffsets[si] || 0, staffOttavaMap);
 		staffContent += result.xml;
 		allHairpins.push(...result.hairpins);
 		allPedals.push(...result.pedals);

@@ -1,0 +1,2 @@
+\staff "1" \key df \major \time 9/8 \stemNeutral r4. \ottava #1 <f'' af>( f~ \\
+\staff "2" \stemUp f16[( af c f af c] \staff "1" af'4. \staff "2" r
