@@ -83,7 +83,8 @@
     "ts": "tsx",
     "test:tremolo": "tsx ./tests/unit/tremolo.test.ts",
     "test:tempo-beat": "tsx ./tests/unit/tempoBeat.test.ts",
-    "test:rest-default-duration": "tsx ./tests/unit/restDefaultDuration.test.ts"
+    "test:rest-default-duration": "tsx ./tests/unit/restDefaultDuration.test.ts",
+    "test:partial-tie": "tsx ./tests/unit/partialTie.test.ts"
   },
   "repository": {
     "type": "git",

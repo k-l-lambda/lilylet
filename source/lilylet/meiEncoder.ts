@@ -474,7 +474,9 @@ const buildNoteElement = (
 	if (pitch.accidGes) attrs += ` accid.ges="${pitch.accidGes}"`;
 	if (!inChord && dots > 0) attrs += ` dots="${dots}"`;
 	if (!inChord && options.grace) attrs += ` grace="unacc"`;
-	if (!inChord && options.tie) attrs += ` tie="${options.tie}"`;
+	// @tie is allowed on a note inside a <chord>: it is how a partial chord tie
+	// (only some chord notes continuing) is expressed.
+	if (options.tie) attrs += ` tie="${options.tie}"`;
 	if (!inChord && options.stemDir) attrs += ` stem.dir="${options.stemDir}"`;
 	if (!inChord && options.layerStaff && options.staff && options.staff !== options.layerStaff) {
 		attrs += ` staff="${options.staff + (options.staffOffset || 0)}"`;
@@ -744,13 +746,20 @@ const noteEventToMEI = (
 	if (effectiveStemDir === StemDirection.up) stemDir = 'up';
 	else if (effectiveStemDir === StemDirection.down) stemDir = 'down';
 
-	// Determine tie attribute: 'i' = initial, 'm' = medial, 't' = terminal
+	// Which pitches of this event continue a pending tie (step + octave). A chord
+	// may tie only some of its notes, e.g. `c4~ <c c'>` ties the lower c alone.
+	const tiedIn = event.pitches.map(p => pitchContinuesTie(p, tieStartPitches));
+	const anyTiedIn = tiedIn.some(Boolean);
+
+	// Tie attribute for a single note: 'i' initial, 'm' medial, 't' terminal. For a
+	// chord the *start* stays chord-level (below) while the *end* is per inner note,
+	// so a partial tie draws only the matching lines.
 	let tie: 'i' | 'm' | 't' | undefined;
-	if (markOptions.tieStart && tieEnd) {
+	if (markOptions.tieStart && anyTiedIn) {
 		tie = 'm';  // Both start and end = medial
 	} else if (markOptions.tieStart) {
 		tie = 'i';  // Start only = initial
-	} else if (tieEnd) {
+	} else if (anyTiedIn) {
 		tie = 't';  // End only = terminal
 	}
 
@@ -774,8 +783,9 @@ const noteEventToMEI = (
 	// and the tie detector compares only step+octave, so the suppression must also
 	// require the accidental to agree with the tie-start note.
 	const suppressTieAccid = <T extends { accid?: string }>(p: T, index: number): T => {
-		if (!tieEnd || !p.accid) return p;
-		const start = tieStartPitches?.[index];
+		if (!tiedIn[index] || !p.accid) return p;
+		// Match the tie-start pitch by step+octave (chord sizes may differ).
+		const start = tieStartPitches?.find(s => s.phonet === event.pitches[index]?.phonet && s.octave === event.pitches[index]?.octave);
 		const startAccid = start?.accidental ? ACCIDENTALS[start.accidental] : undefined;
 		if (startAccid === undefined) return p;   // tie start carried no accidental change
 		const ges = p.accid === 'x' ? 'ss' : p.accid;
@@ -823,7 +833,10 @@ const noteEventToMEI = (
 	let chordAttrs = `xml:id="${chordId}" dur="${dur}"`;
 	if (dots > 0) chordAttrs += ` dots="${dots}"`;
 	if (noteOptions.grace) chordAttrs += ` grace="unacc"`;
-	if (noteOptions.tie) chordAttrs += ` tie="${noteOptions.tie}"`;
+	// A chord tie *start* is chord-level (it ties every note). A tie *end* is written
+	// per inner note below, so a partial tie such as `c4~ <c c'>` draws only the
+	// lines whose notes actually continue it.
+	if (markOptions.tieStart) chordAttrs += ` tie="${anyTiedIn ? 'm' : 'i'}"`;
 	if (noteOptions.stemDir) chordAttrs += ` stem.dir="${noteOptions.stemDir}"`;
 	if (layerStaff && noteOptions.staff && noteOptions.staff !== layerStaff) {
 		chordAttrs += ` staff="${noteOptions.staff + (noteOptions.staffOffset || 0)}"`;
@@ -837,7 +850,10 @@ const noteEventToMEI = (
 
 	for (let pi = 0; pi < event.pitches.length; pi++) {
 		const pitch = suppressTieAccid(encodePitch(event.pitches[pi], keyFifths, ottavaShift, measureAccidentals, clefOctave), pi);
-		result += buildNoteElement(pitch, dur, dots, indent + '    ', true, { headShape: noteOptions.headShape });
+		// Tie end on the individual note when it continues a pending tie. (The chord's
+		// own @tie covers starts/medials, so skip this when the chord also starts one.)
+		const innerTie: 't' | undefined = !markOptions.tieStart && tiedIn[pi] ? 't' : undefined;
+		result += buildNoteElement(pitch, dur, dots, indent + '    ', true, { headShape: noteOptions.headShape, tie: innerTie });
 	}
 
 	// Artics for chord - group by placement
@@ -979,14 +995,14 @@ const tupletHasInternalBeams = (event: TupletEvent): boolean => {
 	return starts > 0 && starts === ends;
 };
 
-// Same test as the layer loop's local pitchesMatch: identical (phonet, octave) pairs.
-const tupletPitchesMatch = (p1: Pitch[], p2: Pitch[]): boolean => {
-	if (p1.length !== p2.length) return false;
-	for (let i = 0; i < p1.length; i++) {
-		if (p1[i].phonet !== p2[i].phonet || p1[i].octave !== p2[i].octave) return false;
-	}
-	return true;
-};
+// A pending tie start continues onto any note of the same step and octave, even
+// when the chord sizes differ: `c4~ <c c'>` ties only the lower c. The old
+// exact-set comparison required identical pitch sets, so a partial tie was rejected
+// outright, the chord got no @tie, and Verovio saw a dangling tie start and drew
+// nothing. Matching per pitch lets the chord carry @tie only on the notes that
+// actually continue the tie.
+const pitchContinuesTie = (p: Pitch, starts: Pitch[] | undefined): boolean =>
+	!!starts?.some(s => s.phonet === p.phonet && s.octave === p.octave);
 
 // Convert TupletEvent to MEI
 const tupletEventToMEI = (event: TupletEvent, indent: string, layerStaff?: number, keyFifths: number = 0, currentStaff?: number, ottavaShift: number = 0, inParentBeam: boolean = false, measureAccidentals?: Map<string, string>, currentClef?: string, lyricCursors: LyricCursor[] = [], contextStemDir?: StemDirection, initialTiePitches: Pitch[] = []): TupletEventResult => {
@@ -1054,7 +1070,7 @@ const tupletEventToMEI = (event: TupletEvent, indent: string, layerStaff?: numbe
 				? { ...noteEvent, staff: effectiveStaff }
 				: noteEvent;
 			const lyricXml = lyricCursors.length ? lyricXmlForEvent(lyricCursors, noteIndent + '    ') : '';
-				const carryTieEnd = pendingTieIn.length > 0 && tupletPitchesMatch(pendingTieIn, noteEvent.pitches);
+				const carryTieEnd = pendingTieIn.length > 0 && noteEvent.pitches.some(p => pitchContinuesTie(p, pendingTieIn));
 				const result = noteEventToMEI(effectiveNoteEvent, noteIndent, layerStaff, carryTieEnd, contextStemDir, keyFifths, ottavaShift, measureAccidentals, lyricXml, clefOctaveShift(activeClef), carryTieEnd ? pendingTieIn : undefined);
 				if (carryTieEnd) pendingTieIn = [];
 			xml += result.xml;
@@ -1528,15 +1544,6 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 		pendingDynamics.length = 0;
 	};
 
-	// Helper to check if pitches match for tie continuation
-	const pitchesMatch = (p1: Pitch[], p2: Pitch[]): boolean => {
-		if (p1.length !== p2.length) return false;
-		for (let i = 0; i < p1.length; i++) {
-			if (p1[i].phonet !== p2[i].phonet || p1[i].octave !== p2[i].octave) return false;
-		}
-		return true;
-	};
-
 	let graceBeamOpen = false;  // Whether a grace note <beam> is open (independent of main beam)
 
 	for (const event of voice.events) {
@@ -1574,8 +1581,9 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 		switch (event.type) {
 			case 'note': {
 				const noteEvent = event as NoteEvent;
-				// Check if this note should have tie="t" (matches pending tie)
-				const tieEnd = pendingTiePitches.length > 0 && pitchesMatch(pendingTiePitches, noteEvent.pitches);
+				// Check if this note should have tie="t" (continues a pending tie). A
+				// partial tie (different chord sizes) matches on any shared pitch.
+				const tieEnd = pendingTiePitches.length > 0 && noteEvent.pitches.some(p => pitchContinuesTie(p, pendingTiePitches));
 
 				// If there's a pending ottava, apply it BEFORE encoding the note
 				applyPendingOttavaShift();

@@ -79,8 +79,8 @@ cross-staves-simple-notes.lyl: 19f46ec626ffdc4ad5ab8192104aa67e
 cross-staves-tuplet-mix.lyl: 5ab496e3b1ad6900be01230d09535154
 demo-BWV114.lyl: f4b511963fccbe37cc27172af43bd99e
 demo-BWV610.lyl: 3df60b66823417a2b6a00cb9b06ad913
-demo-chopin-10-3.lyl: cc9619f895f2df9a346728f0fa5c0f8b
-demo-chopin48-1.lyl: ae2ee694cb5a07ec8429062414bdd3c7
+demo-chopin-10-3.lyl: a878e3d3d5e965275c3bcd032481c866
+demo-chopin48-1.lyl: 50befbcd31cdc4474e6be3b4c7d69a40
 demo-score-0e0a7b.lyl: 0120034e14a3738fe49abb927b690d09
 dots-double-dot.lyl: aa040772f2976039ef287924440b16bc
 dots-single-dot.lyl: 87fa13ee6932358e03df35e70e6f25e2
@@ -176,7 +176,7 @@ measures-volta-multi.lyl: 3bc6e449a47cdcdbb7331fffdff518f1
 measures-volta-nested.lyl: 6f5f287f06e4879be4952a75a6c2d2f4
 measures-volta-simple.lyl: 5dc0c793df00df66bd8e2b7d5b32d904
 multiple-measures-3voices.lyl: 918b04b4a4c5f0e1101cae04cee7319f
-multiple-measures-multistaves.lyl: ea2a7c937d69ed3b90acdb2c501edb30
+multiple-measures-multistaves.lyl: 04df8a048530b787617af5c8457ba174
 multiple-measures-partial.lyl: 3f2ee50c1304c1346e17335b35c132e3
 multiple-measures-single-staff.lyl: 21013f3dc744ae9b6b601571e180ff08
 multiple-measures-voice-enters-late.lyl: 1708b6a4f535d56ad9ec0438ca462450
@@ -236,6 +236,7 @@ text-markup-before-tuplet-after-barline.lyl: e245e7792cc3f65fdd0327a2fbc22b27
 ties-and-slurs-slur-end.lyl: 6d64e8dd29692d4dad18edf1335acf4d
 ties-and-slurs-slur-start.lyl: 3f51062460351629701c9f3e18ae6e50
 ties-and-slurs-tie.lyl: 4b9af0837cb5c49de20fc7842645fb35
+ties-partial.lyl: aa294df19a37cfda4c36df29c65bad53
 time-signatures-1-4-time.lyl: 15bd74322922ae368d59aeb7f8923321
 time-signatures-12-8-time.lyl: e41a18cc689ca0864d6f6b400ca31811
 time-signatures-2-2-time.lyl: 5f5ffe82956b9decee3dc47d2a42320a
