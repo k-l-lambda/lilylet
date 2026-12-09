@@ -218,6 +218,37 @@ const DURATIONS: Record<number, string> = {
 };
 
 
+// ── Timing ──────────────────────────────────────────────────────────────────
+// One whole note = 1920 ticks at 480 per quarter, the same grid the parser's
+// onsets use (see onsets.ts). Used to place staff-scoped context changes such as
+// \ottava at the right onset in every voice.
+const WHOLE_TICKS = 1920;
+const durationTicks = (d: { division: number; dots?: number; tuplet?: { numerator: number; denominator: number } }): number => {
+	let t = WHOLE_TICKS / d.division;
+	let dot = t / 2;
+	for (let i = 0; i < (d.dots || 0); i++) { t += dot; dot /= 2; }
+	if (d.tuplet) t = (t * d.tuplet.numerator) / d.tuplet.denominator;
+	return Math.round(t);
+};
+const eventTicks = (e: Event): number => {
+	switch (e.type) {
+		case 'note':
+			return (e as NoteEvent).grace ? 0 : durationTicks((e as NoteEvent).duration);
+		case 'rest':
+			return durationTicks((e as RestEvent).duration);
+		case 'tuplet':
+		case 'times': {
+			const te = e as TupletEvent;
+			const inner = te.events.reduce((s, x) => s + eventTicks(x as Event), 0);
+			return Math.round((inner * te.ratio.numerator) / te.ratio.denominator);
+		}
+		case 'tremolo':
+			return Math.round(WHOLE_TICKS * tremoloTotalWhole(e as TremoloEvent));
+		default:
+			return 0;   // context / barline / markup / dynamic / harmony / pitchReset
+	}
+};
+
 // Accidental mapping
 const ACCIDENTALS: Record<string, string> = {
 	natural: "n",
@@ -1380,6 +1411,7 @@ interface LayerResult {
 	ottavaExplicitlyClosed: boolean;  // True if ottava was closed by explicit \ottava #0 in this layer
 	endingClef?: Clef;  // For cross-measure clef tracking
 	lastNoteId: string | null;  // For cross-measure ottava span end tracking
+	lastNoteTick: number;  // Onset of the last note/rest — picks the rightmost anchor across voices
 	currentOttavaShift: number;  // Current ottava shift for pitch encoding
 	octaveEndReplacements: Record<string, string>;
 }
@@ -1413,7 +1445,7 @@ const getEventBeamMarks = (event: NoteEvent | RestEvent | TupletEvent | TimesEve
 };
 
 // Encode a layer (voice)
-const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePitches: Pitch[] = [], keyFifths: number = 0, initialClef?: Clef, initialSlurs: { startId: string; token?: string }[] = [], initialHairpin: { form: 'cres' | 'dim'; startId: string } | null = null, initialOctave: PendingOctave | null = null, initialGliss: string | null = null, staffOffset: number = 0): LayerResult => {
+const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePitches: Pitch[] = [], keyFifths: number = 0, initialClef?: Clef, initialSlurs: { startId: string; token?: string }[] = [], initialHairpin: { form: 'cres' | 'dim'; startId: string } | null = null, initialOctave: PendingOctave | null = null, initialGliss: string | null = null, staffOffset: number = 0, staffOttava: { points: { tick: number; sub: number; shift: number }[]; initial: number } | null = null): LayerResult => {
 	const layerId = generateId("layer");
 	let xml = `${indent}<layer xml:id="${layerId}" n="${layerN}">\n`;
 
@@ -1442,8 +1474,14 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 	let currentOctave: { dis: 8 | 15; disPlace: 'above' | 'below'; startId: string; continued?: boolean; emitted?: boolean; endToken?: string; endFallbackId?: string } | null =
 		initialOctave ? { dis: initialOctave.dis, disPlace: initialOctave.disPlace, startId: initialOctave.startId, continued: initialOctave.continued, emitted: initialOctave.emitted, endToken: initialOctave.endToken, endFallbackId: initialOctave.endFallbackId } : null;
 	let pendingOttava: number | null = null;  // Track ottava to apply to next note
-	let currentOttavaShift: number = initialOctave?.shift || 0;  // Track current ottava shift for pitch encoding
+	// `\ottava` is staff-scoped: when a staff timeline is supplied every voice on
+	// the staff takes its shift from it (see encodeStaff), not only the voice that
+	// wrote the command. Without one, fall back to the voice's own carried state.
+	let currentOttavaShift: number = staffOttava ? staffOttava.initial : (initialOctave?.shift || 0);
+	let ottavaTick = 0;  // Onset of the event being encoded, for the staff timeline
+	let ottavaSub = 0;  // Index among same-onset events (grace notes / context changes don't advance time)
 	let lastNoteId: string | null = null;  // Track last note id for ending ottava spans
+	let lastNoteTick: number = -1;  // Onset of that note/rest, for staff-wide span ends
 	let ottavaExplicitlyClosed: boolean = false;  // Track if ottava was explicitly closed by \ottava #0
 
 	// ── Ottava span anchoring (shared by note / rest / tuplet cases) ──
@@ -1454,8 +1492,22 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 	// the caller updates lastNoteId to the event's first emitted id, THEN calls
 	// these.
 	// Apply a pending ottava's pitch shift before the event's notes are encoded.
+	// With a staff timeline the shift comes from there instead (staff-scoped).
 	const applyPendingOttavaShift = (): void => {
+		if (staffOttava) return;
 		if (pendingOttava !== null && pendingOttava !== 0) currentOttavaShift = pendingOttava;
+	};
+	// Shift in force at the current onset, from the staff-wide schedule. Events that
+	// don't advance time (grace notes, a `\ottava` command itself) share an onset, so
+	// their stream order matters: a command only affects events written after it.
+	const applyStaffOttavaShift = (): void => {
+		if (!staffOttava) return;
+		let shift = staffOttava.initial;
+		for (const p of staffOttava.points) {
+			if (p.tick < ottavaTick || (p.tick === ottavaTick && p.sub <= ottavaSub)) shift = p.shift;
+			else break;
+		}
+		currentOttavaShift = shift;
 	};
 	// Extend a carried (endToken) span's end to this event's last emitted id.
 	const extendOttavaEnd = (lastId: string): void => {
@@ -1578,6 +1630,12 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 		const graceIndentBase = beamElementOpen ? baseIndent + '    ' : baseIndent;
 		const currentIndent = graceBeamOpen ? graceIndentBase + '    ' : (beamElementOpen ? baseIndent + '    ' : baseIndent);
 
+		// Staff-scoped ottava: take the shift in force at this event's onset. Only a
+		// timed event moves the cursor; context/barlines leave it where it is.
+		if (event.type === 'note' || event.type === 'rest' || event.type === 'tuplet' || event.type === 'times' || event.type === 'tremolo') {
+			applyStaffOttavaShift();
+		}
+
 		switch (event.type) {
 			case 'note': {
 				const noteEvent = event as NoteEvent;
@@ -1597,6 +1655,7 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 			const result = noteEventToMEI(effectiveNoteEvent, currentIndent, voice.staff, tieEnd, currentStemDirection, keyFifths, currentOttavaShift, measureAccidentals, eventLyricXml, clefOctaveShift(currentClef), tieEnd ? pendingTiePitches : undefined, staffOffset);
 				xml += result.xml;
 				lastNoteId = result.elementId;
+				lastNoteTick = ottavaTick;
 				extendOttavaEnd(result.elementId);
 
 				// Flush any pending markups onto this note
@@ -1732,6 +1791,7 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 				const restResult = restEventToMEI(event as RestEvent, currentIndent, keyFifths, currentOttavaShift, measureAccidentals, restCrossStaff, clefOctaveShift(currentClef));
 				xml += restResult.xml;
 				lastNoteId = restResult.elementId;
+				lastNoteTick = ottavaTick;
 				// An ottava span may open on, run through, or close at a rest (e.g. a
 				// span that starts just before LH rests). Anchor it like a note.
 				extendOttavaEnd(restResult.elementId);
@@ -1772,6 +1832,7 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 					flushPendingMarkups(tupletResult.firstNoteId);
 					flushPendingDynamics(tupletResult.firstNoteId);
 					lastNoteId = tupletResult.lastNoteId ?? tupletResult.firstNoteId;
+					lastNoteTick = ottavaTick;
 				}
 
 				// Replay the tuplet's slur starts/ends in document order so a slur wholly
@@ -1861,14 +1922,16 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 						// Note: if no lastNoteId and not yet emitted (e.g., open+close at
 						// measure start with no notes), keep currentOctave alive — it may be
 						// continued by a subsequent ottava command with the same value.
-						currentOttavaShift = 0;  // Reset the shift (will be restored if continued)
+						// The shift at this point comes from the staff timeline when one
+						// is supplied; only the span (8va line) is this voice's business.
+						if (!staffOttava) currentOttavaShift = 0;  // Reset the shift (will be restored if continued)
 					} else {
 						// Check if this continues an existing span (same value)
 						const dis: 8 | 15 = Math.abs(ctx.ottava) === 2 ? 15 : 8;
 						const disPlace: 'above' | 'below' = ctx.ottava > 0 ? 'above' : 'below';
 						if (currentOctave && currentOctave.dis === dis && currentOctave.disPlace === disPlace) {
 							// Continuation - restore the shift and let the existing 8va line reach this measure's first note
-							currentOttavaShift = ctx.ottava;
+							if (!staffOttava) currentOttavaShift = ctx.ottava;
 						} else {
 							// Different value - start new ottava span (will be applied to next note)
 							// If there's an existing span with different value, it will be closed when the note is processed
@@ -1937,6 +2000,13 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 				beamElementOpen = false;
 			}
 		}
+
+		// Advance the onset cursor for the staff-scoped ottava schedule. Zero-duration
+		// events (grace notes, context changes) keep the onset and only advance the
+		// within-onset order.
+		const eventDur = eventTicks(event);
+		if (eventDur === 0) ottavaSub++;
+		else { ottavaTick += eventDur; ottavaSub = 0; }
 	}
 
 	// Close any unclosed grace beam
@@ -1988,7 +2058,7 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 	// substitutes. (Verovio warns "slur … is not encoded in the measure of its start"
 	// when it is emitted at the closing measure instead.)
 	xml += `${indent}</layer>\n`;
-	return { xml, hairpins, pedals, octaves, slurs, arpeggios, fermatas, trills, breaths, caesuras, glissandos, mordents, turns, dynamics, fingerings, navigations, harmonies, barlines, markups, pendingTiePitches, pendingSlur: openSlurs.map(s => ({ startId: s.startId, token: s.token })), slurEndReplacements, pendingGliss: pendingGlissStart, pendingHairpin, pendingOctave, ottavaExplicitlyClosed, endingClef: currentClef, lastNoteId, currentOttavaShift, octaveEndReplacements };
+	return { xml, hairpins, pedals, octaves, slurs, arpeggios, fermatas, trills, breaths, caesuras, glissandos, mordents, turns, dynamics, fingerings, navigations, harmonies, barlines, markups, pendingTiePitches, pendingSlur: openSlurs.map(s => ({ startId: s.startId, token: s.token })), slurEndReplacements, pendingGliss: pendingGlissStart, pendingHairpin, pendingOctave, ottavaExplicitlyClosed, endingClef: currentClef, lastNoteId, lastNoteTick, currentOttavaShift, octaveEndReplacements };
 };
 
 // Staff result type
@@ -2020,6 +2090,8 @@ interface StaffResult {
 	pendingOctaves: OttavaState;  // For cross-measure ottava span tracking
 	ottavaExplicitlyClosed: Record<string, boolean>;  // Track which layers had ottava explicitly closed
 	lastNoteIds: Record<string, string | null>;  // For cross-measure ottava span end tracking
+	lastNoteTicks: Record<string, number>;  // Onset of each layer's last note
+	staffLastNoteId: string | null;  // Rightmost note/rest across all voices of the staff
 	octaveEndReplacements: Record<string, string>;
 	endingClef?: Clef;  // For cross-measure clef tracking
 }
@@ -2053,6 +2125,7 @@ const encodeStaff = (voices: Voice[], staffN: number, indent: string, tieState: 
 	const pendingOctaves: OttavaState = {};
 	const ottavaExplicitlyClosed: Record<string, boolean> = {};
 	const lastNoteIds: Record<string, string | null> = {};
+	const lastNoteTicks: Record<string, number> = {};
 	const octaveEndReplacements: Record<string, string> = {};
 	const slurEndReplacements: Record<string, string> = {};
 	let endingClef: Clef | undefined = initialClef;
@@ -2060,6 +2133,29 @@ const encodeStaff = (voices: Voice[], staffN: number, indent: string, tieState: 
 	if (voices.length === 0) {
 		xml += `${indent}    <layer xml:id="${generateId('layer')}" n="1" />\n`;
 	} else {
+		// `\ottava` is staff-scoped in LilyPond: a change written in one voice sounds
+		// for every voice on the staff (and is drawn once). Merge every voice's
+		// ottava changes into one onset-based schedule, seeded by the shift carried
+		// from the previous measure, and hand it to every layer for pitch encoding.
+		const ottavaPoints: { tick: number; sub: number; shift: number }[] = [];
+		for (const voice of voices) {
+			let tick = 0;
+			let sub = 0;  // index among same-onset events, for stream order within a tick
+			for (const ev of voice.events) {
+				if (ev.type === 'context' && (ev as ContextChange).ottava !== undefined) {
+					ottavaPoints.push({ tick, sub, shift: (ev as ContextChange).ottava as number });
+				}
+				const dur = eventTicks(ev);
+				if (dur === 0) sub++;
+				else { tick += dur; sub = 0; }
+			}
+		}
+		ottavaPoints.sort((a, b) => a.tick - b.tick || a.sub - b.sub);
+		const carriedOctave = voices
+			.map((_, i) => ottavaState[`${staffN}-${i + 1}`])
+			.find((o): o is PendingOctave => !!o);
+		const staffOttava = { points: ottavaPoints, initial: carriedOctave ? carriedOctave.shift : 0 };
+
 		voices.forEach((voice, vi) => {
 			const layerN = vi + 1;
 			const tieKey = `${staffN}-${layerN}`;
@@ -2068,7 +2164,7 @@ const encodeStaff = (voices: Voice[], staffN: number, indent: string, tieState: 
 			const initialHairpin = hairpinState[tieKey] || null;
 			const initialOctave = ottavaState[tieKey] || null;
 			const initialGliss = glissState[tieKey] || null;
-			const result = encodeLayer(voice, layerN, indent + '    ', initialTies, keyFifths, endingClef, initialSlur, initialHairpin, initialOctave, initialGliss, staffOffset);
+			const result = encodeLayer(voice, layerN, indent + '    ', initialTies, keyFifths, endingClef, initialSlur, initialHairpin, initialOctave, initialGliss, staffOffset, staffOttava);
 			xml += result.xml;
 			allHairpins.push(...result.hairpins);
 			allPedals.push(...result.pedals);
@@ -2113,11 +2209,29 @@ const encodeStaff = (voices: Voice[], staffN: number, indent: string, tieState: 
 			}
 			// Track last note IDs for this layer (for closing ottava spans)
 			lastNoteIds[tieKey] = result.lastNoteId;
+			lastNoteTicks[tieKey] = result.lastNoteTick;
 			// Track ending clef for cross-measure tracking
 			if (result.endingClef) {
 				endingClef = result.endingClef;
 			}
 		});
+	}
+
+	let staffLastNoteId: string | null = null;
+	{
+		// Ottava spans are staff-scoped, so their endpoint must reach the staff's
+		// rightmost note — the declaring voice's own last note may be a whole note
+		// sounding from beat 1 (start == end, a degenerate line) while another voice
+		// still has notes later in the bar.
+		let bestTick = -1;
+		for (const [key, id] of Object.entries(lastNoteIds)) {
+			if (!id) continue;
+			const tick = lastNoteTicks[key] ?? -1;
+			if (tick >= bestTick) {
+				bestTick = tick;
+				staffLastNoteId = id;
+			}
+		}
 	}
 
 	xml += `${indent}</staff>\n`;
@@ -2149,6 +2263,8 @@ const encodeStaff = (voices: Voice[], staffN: number, indent: string, tieState: 
 		pendingOctaves,
 		ottavaExplicitlyClosed,
 		lastNoteIds,
+		lastNoteTicks,
+		staffLastNoteId,
 		octaveEndReplacements,
 		endingClef,
 	};
@@ -2376,8 +2492,11 @@ const encodeMeasure = (measure: Measure, measureN: number, indent: string, total
 		const currentStaffPrefix = `${si}-`;
 		for (const [key, pending] of Object.entries(result.pendingOctaves)) {
 			if (pending) {
-				if (pending.endToken && pending.endFallbackId && !octaveEndReplacements[pending.endToken]) {
-					octaveEndReplacements[pending.endToken] = pending.endFallbackId;
+				// A staff-scoped span must reach the staff's rightmost note, not just
+				// the declaring voice's last one.
+				const endFallback = result.staffLastNoteId || pending.endFallbackId;
+				if (pending.endToken && endFallback && !octaveEndReplacements[pending.endToken]) {
+					octaveEndReplacements[pending.endToken] = endFallback;
 				}
 				ottavaState[key] = pending;
 			}
@@ -2390,7 +2509,7 @@ const encodeMeasure = (measure: Measure, measureN: number, indent: string, total
 				// If so, don't generate another span (it was already pushed to octaves in encodeLayer)
 				if (!result.ottavaExplicitlyClosed[key]) {
 					// Ottava ended without explicit close - generate the closing span
-					const lastNoteId = result.lastNoteIds[key];
+					const lastNoteId = result.staffLastNoteId || result.lastNoteIds[key];
 					if (lastNoteId) {
 						allOctaves.push({
 							dis: pending.dis,

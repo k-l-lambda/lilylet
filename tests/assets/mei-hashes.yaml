@@ -203,6 +203,7 @@ octaves-ottava-down.lyl: 2d5ae5107edfb3ceeeb22d4abca3a471
 octaves-ottava-over-tuplet.lyl: 65013ba724561c3514e07237fdc541ae
 octaves-ottava-sequential-cross-measure.lyl: 908c2b3655cd165f0551743de5b2ceb9
 octaves-ottava-up.lyl: 7fbb6515d846ca6ec794afc995ae1643
+octaves-ottava-voices.lyl: 0da5591b548be6e5fa719947a14e82ad
 partial-correct.lyl: 591e36dc8dcdd78cc67c93786cb4339f
 partial-dotted.lyl: 52622b1edc1a3af7226717688dbbdde3
 partial-mismatch.lyl: e4a5d5f257c4a08c88a9c854c9350255
