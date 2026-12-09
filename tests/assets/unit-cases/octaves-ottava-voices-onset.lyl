@@ -1,0 +1,7 @@
+% Staff-scoped ottava, same-onset sibling voice (Clair de Lune m37).
+% Voice 1 declares \ottava #1 after key/time/tempo context changes; voice 2's
+% first note shares the onset and must take the shift too. An encoder that
+% ordered same-onset events by "any zero-duration event" pushed the command
+% past that note, so it sounded an octave low.
+\time 9/8 \tempo "En animant" \ottava #1 cs''4( gs8) e'4( cs8) \\
+\clef "treble" cs''8.[ cs,16 gs' e] e'8.[ e,16 cs' gs]
