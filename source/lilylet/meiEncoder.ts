@@ -2001,12 +2001,15 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 			}
 		}
 
-		// Advance the onset cursor for the staff-scoped ottava schedule. Zero-duration
-		// events (grace notes, context changes) keep the onset and only advance the
-		// within-onset order.
+		// Advance the onset cursor for the staff-scoped ottava schedule. Grace notes
+		// keep the onset and only advance the within-onset order — a `\ottava` command
+		// written after them belongs later in the stream. Context changes (key, time,
+		// clef, tempo) neither advance time nor order: counting them made a command's
+		// position incomparable across voices, so a sibling voice's note at the same
+		// onset missed the shift (Clair de Lune m37).
 		const eventDur = eventTicks(event);
-		if (eventDur === 0) ottavaSub++;
-		else { ottavaTick += eventDur; ottavaSub = 0; }
+		if (eventDur > 0) { ottavaTick += eventDur; ottavaSub = 0; }
+		else if (event.type === 'note' && (event as NoteEvent).grace) ottavaSub++;
 	}
 
 	// Close any unclosed grace beam
@@ -2146,8 +2149,9 @@ const encodeStaff = (voices: Voice[], staffN: number, indent: string, tieState: 
 					ottavaPoints.push({ tick, sub, shift: (ev as ContextChange).ottava as number });
 				}
 				const dur = eventTicks(ev);
-				if (dur === 0) sub++;
-				else { tick += dur; sub = 0; }
+				// Only grace notes order events within an onset; context changes don't.
+				if (dur > 0) { tick += dur; sub = 0; }
+				else if (ev.type === 'note' && (ev as NoteEvent).grace) sub++;
 			}
 		}
 		ottavaPoints.sort((a, b) => a.tick - b.tick || a.sub - b.sub);
