@@ -1,0 +1,7 @@
+% `\clef percussion` without quotes (LilyPond accepts a bare clef name) is the
+% same as `\clef "percussion"`. LilyPond's percussion clef puts middle C on the
+% middle line (like an alto clef): c' on line 3, e' on the space above, etc.
+% Expected: MEI clef.shape="perc" clef.line="3" (verovio's bare "perc" would
+% place pitches as under a treble clef); x heads on bar 2 beats 1 and 3.
+\time 4/4 \clef percussion c'4 e' g' b' | %1
+\time 4/4 \xNote c'4 c' \xNote c' c' | %2

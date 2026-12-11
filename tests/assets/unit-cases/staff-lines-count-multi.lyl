@@ -1,0 +1,10 @@
+% `\staffLineCount #n` is staff-scoped: each staff of a system keeps its own
+% count. Staff 1 is a 1-line percussion staff, staff 2 a 3-line treble staff,
+% staff 3 the default 5 lines. LilyPond drops lines symmetrically around the
+% middle line, so staff 2 keeps g' b' d'' (not e' g' b' as verovio's default
+% bottom-anchored lines would give) and the treble clef curls round its lowest line.
+% Expected: MEI staffDef n="1" lines="1", n="2" lines="3", n="3" lines="5",
+% with every note at the same height relative to the middle line as LilyPond.
+\staff "1" \staffLineCount #1 \clef percussion \time 4/4 \xNote c'4 c' \xNote c' c' \\\
+\staff "1" \staffLineCount #3 \clef "treble" \time 4/4 b'4 d'' g' b' \\\
+\staff "1" \clef "bass" \time 4/4 c1 | %1

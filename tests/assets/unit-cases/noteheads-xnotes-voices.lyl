@@ -1,0 +1,8 @@
+% Notehead style is voice-scoped (`\xNotesOn` overrides Voice.NoteHead): turning
+% it on in voice 1 must not cross-head voice 2 on the same staff, in this bar or
+% the next, while voice 1 stays cross-headed across the bar line.
+% Expected MEI: layer 1 all head.shape="x" in both bars; layer 2 all plain.
+\time 4/4 \stemUp \xNotesOn c''4 c'' c'' c'' \\
+\stemDown a'4 a' a' a' | %1
+\time 4/4 \stemUp c''2 c'' \\
+\stemDown a'2 a' | %2

@@ -1,0 +1,6 @@
+% `\xNote` marks only the immediately following note event — a single note, a
+% whole chord, or a grace note — then reverts (LilyPond `\tweak style #cross-style`).
+% Expected MEI: head.shape="x" on bar 1 beats 1 (both chord notes) and 3 (the
+% grace d only), and on the first note of the triplet; every other note plain.
+\time 4/4 \xNote <c'' e''>4 c'' \xNote \grace d''8 c''4 \tuplet 3/2 { \xNote c''8 d'' e'' } | %1
+\time 4/4 c''1 | %2

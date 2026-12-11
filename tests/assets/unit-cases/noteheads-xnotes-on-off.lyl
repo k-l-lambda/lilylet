@@ -1,0 +1,7 @@
+% `\xNotesOn` … `\xNotesOff` (LilyPond `\temporary \override NoteHead.style = #cross-style`)
+% cross-head every note until switched off: chords, grace notes and tuplet notes
+% included, and the state runs on across the bar line. Rests are unaffected.
+% Expected MEI: head.shape="x" on every note of bar 1 and on bar 2 beat 1;
+% bar 2 beats 2-4 plain.
+\time 4/4 \xNotesOn c''4 r \grace d''8 <c'' e''>4 \tuplet 3/2 { c''8 d'' e'' } | %1
+\time 4/4 c''4 \xNotesOff c'' c''2 | %2
