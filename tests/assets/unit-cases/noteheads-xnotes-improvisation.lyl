@@ -1,5 +1,5 @@
-% `\xNotesOn` / `\xNotesOff` interact with slash heads (`\improvisationOn`) like
-% LilyPond: \xNotesOn takes over from slash, and \xNotesOff reverts to the
-% default head (\defaultNoteHeads), not back to slash.
-% Expected MEI: head.shape = slash, x, (none), (none).
-\time 4/4 \improvisationOn b'4 \xNotesOn b' \xNotesOff b' \improvisationOff b' | %1
+% `\xNotesOn` is a temporary override and `\xNotesOff` is \defaultNoteHeads
+% (\revert NoteHead.style), so under \improvisationOn it pops back to the SLASH
+% head rather than to a plain one (verified against LilyPond 2.22.1).
+% Expected MEI, beat by beat: slash, x, slash, (none — \improvisationOff).
+\time 4/4 \improvisationOn b'4 \xNotesOn b \xNotesOff b \improvisationOff b | %1

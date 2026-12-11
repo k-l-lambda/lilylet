@@ -323,6 +323,8 @@ export interface ContextChange {
 	stemDirection?: StemDirection;
 	tempo?: Tempo;
 	staff?: number;					// Staff number for cross-staff notation
+	// \staffLineCount #n: number of staff lines (staff-scoped). Odd counts only.
+	staffLines?: number;
 	// \omit Score.TimeSignature / Score.BarLine (true) or \undo \omit … (false):
 	// hide or show that element from this point on, score-wide.
 	omit?: { timeSignature?: boolean; barLine?: boolean };

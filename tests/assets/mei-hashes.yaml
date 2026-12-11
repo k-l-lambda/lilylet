@@ -65,7 +65,8 @@ clefs-change-in-voice.lyl: cb7489761b56de3b23c7660443bb2f2a
 clefs-inside-tuplet.lyl: 70319c3ef53f655d8c6fcf563e1c2ab8
 clefs-multivoice-shared-staff-change.lyl: f350abc91e0c6ff124921b18f4d9b3e8
 clefs-octave-shift.lyl: 82339d92c5dd0057ee00d12cf54e7386
-clefs-percussion.lyl: d7b318d583e357fb19a5a84f60a7dfe8
+clefs-percussion-bare.lyl: 5b0a6860fd1c3484fcecb7dbaaf71152
+clefs-percussion.lyl: 51f6f8ad31408bc5f8b83b29e055addd
 clefs-soprano-mezzo-baritone.lyl: 71d3478ed9a08bc220dd2aeb8395df5b
 clefs-tenor.lyl: ef40ac2713ff00fa4a106adc83bb7072
 clefs-transpose-arbitrary.lyl: 9eb57056a34c26d2d8f49a2a5d926053
@@ -194,6 +195,10 @@ multiple-voices-two-voices-with-vb-separator.lyl: 20b8e6125b146d238b10fcd7388101
 navigation-coda.lyl: d2cf011df0b7950cdabf75a06ff9f537
 navigation-segno.lyl: 353e119debe77dc164c5a3c1e0f8c2e1
 noteheads-slash-x.lyl: 6a00199736210ca1ae235c6624857ff1
+noteheads-xnote-scope.lyl: c7bcab22c27fd03995149b14954a1e54
+noteheads-xnotes-improvisation.lyl: 2f20be1afca31844136be0193339c884
+noteheads-xnotes-on-off.lyl: d5d426c7b8f0b1b31992a3869eea4950
+noteheads-xnotes-voices.lyl: aa8bc08c0173048ac8c0e341508d7fa8
 octaves-clef-and-voice2.lyl: 24e67b3ac59eefe3ddcfdef0f844a7b2
 octaves-higher-octave.lyl: cb20beb8b5d63823f480f3093625c1e1
 octaves-lower-octave.lyl: 07edfd96621b1b1b7a5aa0fed55e6a75
@@ -227,6 +232,9 @@ rest-positioned-consecutive.lyl: fe8bb7d708a2995380dcf620b008185a
 rest-positioned-env-chain.lyl: 8365e8f1ad14268dc1aa028ff4d3d0c1
 rest-space.lyl: 9232cf8f68f003b6955b42fbd87cc702
 rest-with-pitch.lyl: 909111b0ffc6844aa2b315728bf92dea
+staff-lines-count-change.lyl: adc691bf010094ef19910125b9e647c2
+staff-lines-count-multi.lyl: 1eff4e2a3423e037838b13799a0b5858
+staff-lines-count-single.lyl: bc2803ad1e520e717fbe8c6a234bde81
 staves-anonymous.lyl: d3baceaaa70d36e6c83e22fd28699ed9
 staves-named.lyl: d3baceaaa70d36e6c83e22fd28699ed9
 stem-direction-stem-down.lyl: 9f79888f35c76450bf2eacc4cb39af70

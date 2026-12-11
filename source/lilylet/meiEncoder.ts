@@ -88,8 +88,11 @@ const CLEF_SHAPES: Record<string, { shape: string; line?: number }> = {
 	mezzosoprano: { shape: "C", line: 2 },
 	baritone: { shape: "C", line: 5 },
 	varbaritone: { shape: "F", line: 3 },
-	// A percussion clef has no line: MEI writes clef.shape="perc" alone.
-	percussion: { shape: "perc" },
+	// A percussion clef sits like an alto clef: LilyPond puts its centre on the
+	// middle line (scm/parser-clef.scm gives position 0 = middle C there). Verovio's
+	// bare `clef.shape="perc"` would instead place pitches as under a treble clef,
+	// so the line must be stated explicitly.
+	percussion: { shape: "perc", line: 3 },
 	// Also support uppercase letter clef names
 	G: { shape: "G", line: 2 },
 	F: { shape: "F", line: 4 },
@@ -164,16 +167,24 @@ const resolveClef = (clefStr: string): ResolvedClef => {
 const clefOctaveShift = (clefStr: string | undefined): number =>
 	clefStr ? resolveClef(clefStr).dis?.octaves ?? 0 : 0;
 
+// Verovio lays a staff's lines out from the BOTTOM line upwards, while LilyPond
+// keeps the middle line in place when the count shrinks (`StaffSymbol.line-count`),
+// so the clef line shifts by half the difference. Measured against verovio 6.2:
+// a 1-line percussion staff needs line 1 for c' on the line, a 3-line treble staff
+// line 1 for b' on the middle line — i.e. base line + (lines − 5) / 2.
+// Even counts are not supported (LilyPond's middle line would fall in a space,
+// which no clef line expresses); the offset then rounds down.
+const clefLineOffset = (lines: number): number => Math.floor((lines - 5) / 2);
+
 // Attributes for a standalone <clef> element (mid-measure clef change).
 // A mid-measure <clef> cannot carry att.transposition (that is a staff-level
 // property Verovio only reads from <staffDef>); a sounding-pitch transposition
 // change is mirrored by a between-measure <scoreDef>/<staffDef trans.*> emitted in
 // the measure loop. An octave clef's glyph IS a clef property, so dis/dis.place
 // is emitted here alongside shape/line.
-const clefElementAttrs = (clefStr: string): string => {
+const clefElementAttrs = (clefStr: string, staffLines: number = 5): string => {
 	const c = resolveClef(clefStr);
-	// A percussion clef has no line (clef.line is meaningless there).
-	let attrs = c.line === undefined ? `shape="${c.shape}"` : `shape="${c.shape}" line="${c.line}"`;
+	let attrs = c.line === undefined ? `shape="${c.shape}"` : `shape="${c.shape}" line="${c.line + clefLineOffset(staffLines)}"`;
 	if (c.dis) attrs += ` dis="${c.dis.dis}" dis.place="${c.dis.place}"`;
 	return attrs;
 };
@@ -191,11 +202,11 @@ const clefTransOf = (clefStr: string): { diat: number; semi: number } => {
 // Attributes for a <staffDef> clef (clef.* namespace): clef.dis / clef.dis.place
 // for an octave clef, att.transposition (trans.diat / trans.semi) for any other
 // declared transposition.
-const staffDefClefAttrs = (clefStr: string): string => {
+const staffDefClefAttrs = (clefStr: string, staffLines: number = 5): string => {
 	const c = resolveClef(clefStr);
 	let attrs = c.line === undefined
 		? `clef.shape="${c.shape}"`
-		: `clef.shape="${c.shape}" clef.line="${c.line}"`;
+		: `clef.shape="${c.shape}" clef.line="${c.line + clefLineOffset(staffLines)}"`;
 	if (c.dis) attrs += ` clef.dis="${c.dis.dis}" clef.dis.place="${c.dis.place}"`;
 	if (c.trans) attrs += ` trans.diat="${c.trans.diat}" trans.semi="${c.trans.semi}"`;
 	return attrs;
@@ -1036,7 +1047,7 @@ const pitchContinuesTie = (p: Pitch, starts: Pitch[] | undefined): boolean =>
 	!!starts?.some(s => s.phonet === p.phonet && s.octave === p.octave);
 
 // Convert TupletEvent to MEI
-const tupletEventToMEI = (event: TupletEvent, indent: string, layerStaff?: number, keyFifths: number = 0, currentStaff?: number, ottavaShift: number = 0, inParentBeam: boolean = false, measureAccidentals?: Map<string, string>, currentClef?: string, lyricCursors: LyricCursor[] = [], contextStemDir?: StemDirection, initialTiePitches: Pitch[] = []): TupletEventResult => {
+const tupletEventToMEI = (event: TupletEvent, indent: string, layerStaff?: number, keyFifths: number = 0, currentStaff?: number, ottavaShift: number = 0, inParentBeam: boolean = false, measureAccidentals?: Map<string, string>, currentClef?: string, lyricCursors: LyricCursor[] = [], contextStemDir?: StemDirection, initialTiePitches: Pitch[] = [], staffLines: number = 5): TupletEventResult => {
 	// LilyPond \times 2/3 means "multiply duration by 2/3"
 	// So 3 notes × 2/3 = 2 beats worth (3 in time of 2)
 	// MEI: num = number of notes written, numbase = normal equivalent
@@ -1188,7 +1199,7 @@ const tupletEventToMEI = (event: TupletEvent, indent: string, layerStaff?: numbe
 				const effectiveStaffNum = effectiveStaff ?? layerStaffNum;
 				if (effectiveStaffNum === layerStaffNum) {
 					const clefIndent = beamOpen ? baseIndent + '    ' : baseIndent;
-					xml += `${clefIndent}<clef xml:id="${generateId('clef')}" ${clefElementAttrs(ctx.clef)} />\n`;
+					xml += `${clefIndent}<clef xml:id="${generateId('clef')}" ${clefElementAttrs(ctx.clef, staffLines)} />\n`;
 				}
 				activeClef = ctx.clef;
 				endingClef = ctx.clef;
@@ -1445,7 +1456,7 @@ const getEventBeamMarks = (event: NoteEvent | RestEvent | TupletEvent | TimesEve
 };
 
 // Encode a layer (voice)
-const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePitches: Pitch[] = [], keyFifths: number = 0, initialClef?: Clef, initialSlurs: { startId: string; token?: string }[] = [], initialHairpin: { form: 'cres' | 'dim'; startId: string } | null = null, initialOctave: PendingOctave | null = null, initialGliss: string | null = null, staffOffset: number = 0, staffOttavaMap: Record<number, { points: { tick: number; sub: number; shift: number }[]; initial: number }> | null = null): LayerResult => {
+const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePitches: Pitch[] = [], keyFifths: number = 0, initialClef?: Clef, initialSlurs: { startId: string; token?: string }[] = [], initialHairpin: { form: 'cres' | 'dim'; startId: string } | null = null, initialOctave: PendingOctave | null = null, initialGliss: string | null = null, staffOffset: number = 0, staffOttavaMap: Record<number, { points: { tick: number; sub: number; shift: number }[]; initial: number }> | null = null, staffLines: number = 5): LayerResult => {
 	const layerId = generateId("layer");
 	let xml = `${indent}<layer xml:id="${layerId}" n="${layerN}">\n`;
 
@@ -1820,7 +1831,7 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 				// Pass beamElementOpen to tuplet so it knows not to create its own beam
 				// A pending ottava shift applies to the tuplet's notes' written octave.
 				applyPendingOttavaShift();
-				const tupletResult = tupletEventToMEI(event as TupletEvent, currentIndent, voice.staff, keyFifths, currentStaff, currentOttavaShift, beamElementOpen, measureAccidentals, currentClef, lyricCursors, currentStemDirection, pendingTiePitches);
+				const tupletResult = tupletEventToMEI(event as TupletEvent, currentIndent, voice.staff, keyFifths, currentStaff, currentOttavaShift, beamElementOpen, measureAccidentals, currentClef, lyricCursors, currentStemDirection, pendingTiePitches, staffLines);
 				xml += tupletResult.xml;
 
 				// An ottava span can open on, run through, or close at a tuplet (common
@@ -1895,7 +1906,7 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 				if (ctx.clef && ctx.clef !== currentClef) {
 					const layerStaff = voice.staff || 1;
 					if (currentStaff === layerStaff) {
-						xml += `${currentIndent}<clef xml:id="${generateId('clef')}" ${clefElementAttrs(ctx.clef)} />\n`;
+						xml += `${currentIndent}<clef xml:id="${generateId('clef')}" ${clefElementAttrs(ctx.clef, staffLines)} />\n`;
 					}
 					currentClef = ctx.clef;
 				}
@@ -2135,7 +2146,7 @@ const buildOttavaSchedule = (voices: Voice[], staffN: number, ottavaState: Ottav
 };
 
 // Encode a staff
-const encodeStaff = (voices: Voice[], staffN: number, indent: string, tieState: TieState = {}, slurState: SlurState = {}, hairpinState: HairpinState = {}, ottavaState: OttavaState = {}, keyFifths: number = 0, initialClef?: Clef, glissState: GlissState = {}, staffOffset: number = 0, staffOttavaMap: Record<number, OttavaSchedule> | null = null): StaffResult => {
+const encodeStaff = (voices: Voice[], staffN: number, indent: string, tieState: TieState = {}, slurState: SlurState = {}, hairpinState: HairpinState = {}, ottavaState: OttavaState = {}, keyFifths: number = 0, initialClef?: Clef, glissState: GlissState = {}, staffOffset: number = 0, staffOttavaMap: Record<number, OttavaSchedule> | null = null, staffLines: number = 5): StaffResult => {
 	const staffId = generateId("staff");
 	let xml = `${indent}<staff xml:id="${staffId}" n="${staffN}">\n`;
 	const allHairpins: HairpinSpan[] = [];
@@ -2185,7 +2196,7 @@ const encodeStaff = (voices: Voice[], staffN: number, indent: string, tieState: 
 			const initialHairpin = hairpinState[tieKey] || null;
 			const initialOctave = ottavaState[tieKey] || null;
 			const initialGliss = glissState[tieKey] || null;
-			const result = encodeLayer(voice, layerN, indent + '    ', initialTies, keyFifths, endingClef, initialSlur, initialHairpin, initialOctave, initialGliss, staffOffset, staffOttava);
+			const result = encodeLayer(voice, layerN, indent + '    ', initialTies, keyFifths, endingClef, initialSlur, initialHairpin, initialOctave, initialGliss, staffOffset, staffOttava, staffLines);
 			xml += result.xml;
 			allHairpins.push(...result.hairpins);
 			allPedals.push(...result.pedals);
@@ -2377,8 +2388,9 @@ type ClefState = Record<number, Clef>;
 //     wrong staff position.
 //   - Verovio applies a transposition (trans.*) only from <staffDef>, never from
 //     a mid-measure <clef> element.
-const measureLeadingClefs = (measure: Measure, partInfos: PartInfo[]): Record<number, string> => {
-	const leading: Record<number, string> = {};
+const measureLeadingClefs = (measure: Measure, partInfos: PartInfo[]): { clefs: Record<number, string>; lines: Record<number, number> } => {
+	const clefs: Record<number, string> = {};
+	const lines: Record<number, number> = {};
 	for (let pi = 0; pi < measure.parts.length; pi++) {
 		const partOffset = partInfos[pi]?.staffOffset || 0;
 		for (const voice of measure.parts[pi].voices) {
@@ -2391,12 +2403,14 @@ const measureLeadingClefs = (measure: Measure, partInfos: PartInfo[]): Record<nu
 				if (event.type === 'context') {
 					const ctx = event as ContextChange;
 					if (ctx.staff !== undefined) staff = ctx.staff;
-					if (ctx.clef) leading[partOffset + staff] = ctx.clef;
+					if (ctx.clef) clefs[partOffset + staff] = ctx.clef;
+					// A \staffLineCount at the head of a bar applies from that bar on.
+					if (ctx.staffLines !== undefined) lines[partOffset + staff] = ctx.staffLines;
 				}
 			}
 		}
 	}
-	return leading;
+	return { clefs, lines };
 };
 
 
@@ -2414,7 +2428,7 @@ const BARLINE_TO_MEI: Record<string, string> = {
 
 // Encode a measure
 // encodeMeasure accepts mutable tieState, slurState, hairpinState, ottavaState and clefState that persist across measures
-const encodeMeasure = (measure: Measure, measureN: number, indent: string, totalStaves: number, tieState: TieState, slurState: SlurState, hairpinState: HairpinState, ottavaState: OttavaState, keyFifths: number = 0, partInfos: PartInfo[] = [], clefState: ClefState = {}, octaveEndReplacements: Record<string, string> = {}, measureIds?: string[], glissState: GlissState = {}, barHidden: boolean = false, meterUnit: number = 4, slurEndReplacements: Record<string, string> = {}): string => {
+const encodeMeasure = (measure: Measure, measureN: number, indent: string, totalStaves: number, tieState: TieState, slurState: SlurState, hairpinState: HairpinState, ottavaState: OttavaState, keyFifths: number = 0, partInfos: PartInfo[] = [], clefState: ClefState = {}, octaveEndReplacements: Record<string, string> = {}, measureIds?: string[], glissState: GlissState = {}, barHidden: boolean = false, meterUnit: number = 4, slurEndReplacements: Record<string, string> = {}, linesByStaff: Record<number, number> = {}): string => {
 	const measureId = generateId("measure");
 	if (measureIds) measureIds.push(measureId);
 	let staffContent = '';  // Build staff content first, then add measure tag with barline
@@ -2487,7 +2501,7 @@ const encodeMeasure = (measure: Measure, measureN: number, indent: string, total
 	for (let si = 1; si <= totalStaves; si++) {
 		const voices = voicesByStaff[si] || [];
 		const initialClef = clefState[si];
-		const result = encodeStaff(voices, si, indent + '    ', tieState, slurState, hairpinState, ottavaState, keyFifths, initialClef, glissState, staffOffsets[si] || 0, staffOttavaMap);
+		const result = encodeStaff(voices, si, indent + '    ', tieState, slurState, hairpinState, ottavaState, keyFifths, initialClef, glissState, staffOffsets[si] || 0, staffOttavaMap, linesByStaff[si] ?? 5);
 		staffContent += result.xml;
 		allHairpins.push(...result.hairpins);
 		allPedals.push(...result.pedals);
@@ -2719,6 +2733,7 @@ interface PartInfo {
 	maxStaff: number;      // Maximum staff number within this part
 	staffOffset: number;   // Global staff number offset (0-based)
 	clefs: Record<number, Clef>;  // Local staff -> clef mapping
+	lines: Record<number, number>;  // Local staff -> staff line count (\staffLineCount)
 }
 
 // Analyze document to get part structure
@@ -2732,11 +2747,12 @@ const analyzePartStructure = (doc: LilyletDoc): PartInfo[] => {
 	// Initialize part info
 	const partInfos: PartInfo[] = [];
 	for (let i = 0; i < maxParts; i++) {
-		partInfos.push({ maxStaff: 1, staffOffset: 0, clefs: {} });
+		partInfos.push({ maxStaff: 1, staffOffset: 0, clefs: {}, lines: {} });
 	}
 
 	// Analyze each measure to find max staff per part and clefs
-	for (const measure of doc.measures) {
+	const firstMeasureIndex = 0;
+	for (const [mi, measure] of doc.measures.entries()) {
 		for (let pi = 0; pi < measure.parts.length; pi++) {
 			const part = measure.parts[pi];
 			for (const voice of part.voices) {
@@ -2754,6 +2770,11 @@ const analyzePartStructure = (doc: LilyletDoc): PartInfo[] => {
 						if (ctx.clef && !partInfos[pi].clefs[currentStaff]) {
 							// Only set if not already set - take the FIRST clef per staff
 							partInfos[pi].clefs[currentStaff] = ctx.clef;
+						}
+						if (mi === firstMeasureIndex && ctx.staffLines !== undefined && partInfos[pi].lines[currentStaff] === undefined) {
+							// The line count in force when the piece opens; later changes are
+							// picked up by the measure loop, not here.
+							partInfos[pi].lines[currentStaff] = ctx.staffLines;
 						}
 					}
 				}
@@ -2906,10 +2927,10 @@ const encodeScoreDef = (
 	let xml = `${indent}<scoreDef xml:id="${scoreDefId}" key.sig="${keySig}"${meterSymAttr} meter.count="${timeNum}" meter.unit="${timeDen}"${meterVisAttr}>\n`;
 
 	// Flat ordered list of global staves (n + clef), in part/voice order.
-	const flatStaves: { n: number; clef: Clef }[] = [];
+	const flatStaves: { n: number; clef: Clef; lines: number }[] = [];
 	for (const info of partInfos) {
 		for (let ls = 1; ls <= info.maxStaff; ls++) {
-			flatStaves.push({ n: info.staffOffset + ls, clef: info.clefs[ls] || Clef.treble });
+			flatStaves.push({ n: info.staffOffset + ls, clef: info.clefs[ls] || Clef.treble, lines: info.lines[ls] ?? 5 });
 		}
 	}
 
@@ -2921,7 +2942,7 @@ const encodeScoreDef = (
 		const layout = parseStaffLayout(stavesCode);
 		if (layout.stavesCount === flatStaves.length) {
 			const staffDefAttrs = flatStaves.map(
-				s => `xml:id="${generateId('staffdef')}" n="${s.n}" lines="5" ${staffDefClefAttrs(s.clef)}` +
+				s => `xml:id="${generateId('staffdef')}" n="${s.n}" lines="${s.lines}" ${staffDefClefAttrs(s.clef, s.lines)}` +
 					(staffKeys[s.n] !== undefined ? ` key.sig="${KEY_SIGS[staffKeys[s.n]] || '0'}"` : '')
 			);
 			xml += layoutGroupToMEI(layout.group, staffDefAttrs, { i: 0 }, `${indent}    `, instruments, channels);
@@ -2948,7 +2969,8 @@ const encodeScoreDef = (
 					const globalStaff = info.staffOffset + ls;
 					const clef = info.clefs[ls] || Clef.treble;
 					const leafInstr = instruments[`${globalStaff}`];
-					const attrs = `xml:id="${generateId('staffdef')}" n="${globalStaff}" lines="5" ${staffDefClefAttrs(clef)}` +
+					const lines = info.lines[ls] ?? 5;
+					const attrs = `xml:id="${generateId('staffdef')}" n="${globalStaff}" lines="${lines}" ${staffDefClefAttrs(clef, lines)}` +
 					(staffKeys[globalStaff] !== undefined ? ` key.sig="${KEY_SIGS[staffKeys[globalStaff]] || '0'}"` : '');
 					xml += staffDefWithLabel(attrs, leafInstr, `${indent}            `, channels);
 				}
@@ -2958,7 +2980,8 @@ const encodeScoreDef = (
 				const globalStaff = info.staffOffset + 1;
 				const clef = info.clefs[1] || Clef.treble;
 				const leafInstr = instruments[`${globalStaff}`];
-				const attrs = `xml:id="${generateId('staffdef')}" n="${globalStaff}" lines="5" ${staffDefClefAttrs(clef)}`;
+				const lines = info.lines[1] ?? 5;
+				const attrs = `xml:id="${generateId('staffdef')}" n="${globalStaff}" lines="${lines}" ${staffDefClefAttrs(clef, lines)}`;
 				xml += staffDefWithLabel(attrs, leafInstr, `${indent}        `, channels);
 			}
 		}
@@ -3504,6 +3527,13 @@ const encode = (doc: LilyletDoc, options: MEIEncoderOptions = {}): string => {
 	// already encoded via staffDefClefAttrs), then advanced whenever a measure
 	// starts under a clef with a different transposition.
 	const transState: Record<number, string> = {};
+	// Staff line count per global staff (\staffLineCount), as of the last measure.
+	const linesState: Record<number, number> = {};
+	for (let pi = 0; pi < partInfos.length; pi++) {
+		for (const [localStaffStr, lines] of Object.entries(partInfos[pi].lines)) {
+			linesState[partInfos[pi].staffOffset + parseInt(localStaffStr)] = lines;
+		}
+	}
 	for (let pi = 0; pi < partInfos.length; pi++) {
 		const partInfo = partInfos[pi];
 		for (const [localStaffStr, clef] of Object.entries(partInfo.clefs)) {
@@ -3555,19 +3585,26 @@ const encode = (doc: LilyletDoc, options: MEIEncoderOptions = {}): string => {
 			const changed: string[] = [];
 			const leading = measureLeadingClefs(measure, partInfos);
 			for (let si = 1; si <= totalStaves; si++) {
-				const startClef = leading[si] ?? clefState[si];
-				if (startClef === undefined) continue;
-				const t = clefTransOf(startClef);
+				const startClef = leading.clefs[si] ?? clefState[si];
+				// A \staffLineCount at the head of this bar re-declares the staff even
+				// when its clef is unchanged: the clef's line depends on the count.
+				const startLines = leading.lines[si] ?? linesState[si] ?? 5;
+				const linesChanged = startLines !== (linesState[si] ?? 5);
+				linesState[si] = startLines;
+				if (startClef === undefined && !linesChanged) continue;
+				const t = clefTransOf(startClef ?? Clef.treble);
 				const key = `${t.diat},${t.semi}`;
 				const transChanged = transState[si] !== undefined && key !== transState[si];
 				// A staff with no clef of its own is declared treble in the leading <staffDef>.
 				const clefChanged = startClef !== (clefState[si] ?? Clef.treble);
-				transState[si] = key;
-				clefState[si] = startClef as Clef;
-				if (clefChanged || transChanged) {
-					let clefAttrs = staffDefClefAttrs(startClef).replace(/ trans\.diat="[^"]*" trans\.semi="[^"]*"/, '');
+				if (startClef !== undefined) {
+					transState[si] = key;
+					clefState[si] = startClef as Clef;
+				}
+				if (clefChanged || transChanged || linesChanged) {
+					let clefAttrs = staffDefClefAttrs(startClef ?? Clef.treble, startLines).replace(/ trans\.diat="[^"]*" trans\.semi="[^"]*"/, '');
 					if (transChanged || key !== '0,0') clefAttrs += ` trans.diat="${t.diat}" trans.semi="${t.semi}"`;
-					changed.push(`${indent}${indent}${indent}${indent}${indent}${indent}${indent}${indent}<staffDef xml:id="${generateId('staffdef')}" n="${si}" lines="5" ${clefAttrs} />`);
+					changed.push(`${indent}${indent}${indent}${indent}${indent}${indent}${indent}${indent}<staffDef xml:id="${generateId('staffdef')}" n="${si}" lines="${startLines}" ${clefAttrs} />`);
 				}
 			}
 			if (changed.length > 0) {
@@ -3586,7 +3623,7 @@ const encode = (doc: LilyletDoc, options: MEIEncoderOptions = {}): string => {
 		const openTag = segOpenAt.get(mIndex);
 		if (openTag) mei += openTag;
 		const measureIndent = segDecomp ? `${mIndent}${indent}` : mIndent;
-		mei += encodeMeasure(measure, mIndex, measureIndent, totalStaves, tieState, slurState, hairpinState, ottavaState, currentKey, partInfos, clefState, octaveEndReplacements, measureIds, glissState, omitStates.barHidden[mi], currentTimeDen, slurEndReplacements);
+		mei += encodeMeasure(measure, mIndex, measureIndent, totalStaves, tieState, slurState, hairpinState, ottavaState, currentKey, partInfos, clefState, octaveEndReplacements, measureIds, glissState, omitStates.barHidden[mi], currentTimeDen, slurEndReplacements, linesState);
 		const closeTag = segCloseAt.get(mIndex);
 		if (closeTag) mei += closeTag;
 	});

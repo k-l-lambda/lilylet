@@ -1,8 +1,8 @@
 % `\staffLineCount #1` gives the staff a single line (LilyPond
 % `\override Staff.StaffSymbol.line-count = #1`), here under a percussion clef —
 % a typical single-line percussion staff. LilyPond keeps the MIDDLE line, and the
-% percussion clef puts middle C there, so every c' sits on the line.
+% percussion clef puts middle C there, so every c (middle C) sits on the line.
 % Expected: MEI staffDef lines="1" clef.shape="perc", notes drawn on the line;
-% head.shape="x" on bar 1 beats 2 and 4 and on bar 2's middle eighths.
-\staffLineCount #1 \clef percussion \time 4/4 c'4 \xNote c' c' \xNote c' | %1
-\time 4/4 c'8[ c'] \xNotesOn c'[ c'] \xNotesOff c'4 r | %2
+% head.shape="x" on bar 1 beats 2 and 4 and on bar 2's middle eighth notes.
+\staffLineCount #1 \clef percussion \time 4/4 c4 \xNote c c \xNote c | %1
+\time 4/4 c8[ c] \xNotesOn c[ c] \xNotesOff c4 r | %2

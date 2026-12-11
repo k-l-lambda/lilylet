@@ -1,9 +1,9 @@
 % Changing the line count mid-piece (LilyPond `\stopStaff \override
 % Staff.StaffSymbol.line-count = #n \startStaff`), and restoring the default with
 % `\staffLineCount #5`. The count persists across bars until changed.
-% Expected: bars 1 lines="5"; a staffDef lines="1" takes effect at bar 2 and
+% Expected: bar 1 lines="5"; a staffDef lines="1" takes effect at bar 2 and
 % holds for bar 3; a staffDef lines="5" at bar 4.
-\time 4/4 \clef "treble" c''4 d'' e'' f'' | %1
-\staffLineCount #1 \clef percussion \time 4/4 c'4 c' c' c' | %2
-\time 4/4 c'2 c' | %3
-\staffLineCount #5 \clef "treble" \time 4/4 g''1 | %4
+\time 4/4 \clef "treble" g'4 a b c | %1
+\staffLineCount #1 \clef percussion \time 4/4 c4 c c c | %2
+\time 4/4 c2 c | %3
+\staffLineCount #5 \clef "treble" g'1 | %4

@@ -5,6 +5,6 @@
 % bottom-anchored lines would give) and the treble clef curls round its lowest line.
 % Expected: MEI staffDef n="1" lines="1", n="2" lines="3", n="3" lines="5",
 % with every note at the same height relative to the middle line as LilyPond.
-\staff "1" \staffLineCount #1 \clef percussion \time 4/4 \xNote c'4 c' \xNote c' c' \\\
-\staff "1" \staffLineCount #3 \clef "treble" \time 4/4 b'4 d'' g' b' \\\
+\staff "1" \staffLineCount #1 \clef percussion \time 4/4 \xNote c4 c \xNote c c \\\
+\staff "1" \staffLineCount #3 \clef "treble" \time 4/4 g'4 b d g \\\
 \staff "1" \clef "bass" \time 4/4 c1 | %1

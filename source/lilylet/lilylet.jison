@@ -22,10 +22,15 @@
 			marks = marks.filter(m => !(m && typeof m.tremolo === 'number'));
 			if (options.tremolo === undefined) options = { ...options, tremolo: t.tremolo };
 		}
-		if (currentHeadShape !== undefined && options.headShape === undefined) {
-			options = { ...options, headShape: currentHeadShape };
-			// \xNote affects only the note that follows it; \improvisationOn persists.
-			if (xNotePending) { currentHeadShape = undefined; xNotePending = false; }
+		if (options.headShape === undefined) {
+			// \xNote is a one-note \tweak; the persistent style (\xNotesOn,
+			// \improvisationOn) applies to every note and is untouched by it.
+			if (xNotePending) {
+				options = { ...options, headShape: 'x' };
+				xNotePending = false;
+			} else if (currentHeadShape !== undefined) {
+				options = { ...options, headShape: currentHeadShape };
+			}
 		}
 		// Check if this is a pitched rest (e.g., g'\rest)
 		const pitchedRestMark = marks && marks.find(m => m && m.pitchedRest);
@@ -291,10 +296,36 @@
 	let currentDuration = { division: 4, dots: 0 }; // default quarter note
 	let numericTimeSignature = false; // When true, 4/4 and 2/2 use numeric display instead of C/C|
 	let currentOttava = 0; // Current ottava level, resets on newline
-	// Notehead shape set by \xNote / \improvisationOn, cleared by \improvisationOff.
-	// \xNote applies to the immediately following note only (LilyPond semantics).
+	// Notehead style, following LilyPond's override/revert semantics:
+	//   \improvisationOn  = \override NoteHead.style = #'slash   (persists)
+	//   \improvisationOff = \revert NoteHead.style                (back to default)
+	//   \xNotesOn  = \temporary \override ... #'cross            (pushes the current value)
+	//   \xNotesOff = \defaultNoteHeads = \revert                 (pops it back)
+	// so \xNotesOff under \improvisationOn returns to the slash head, not to the
+	// plain one. \xNote is a per-note \tweak and never touches this state.
+	// Notehead style is a Voice-level property, so it is saved per voice and
+	// survives the bar line, but not the `\\` separator.
 	let currentHeadShape = undefined;
+	let headShapeStack = [];
 	let xNotePending = false;
+	const headShapeByVoice = new Map();
+	let headPart = 0;
+	let headVoice = 0;
+	const headKey = () => headPart + ':' + headVoice;
+	// Store the style a voice has set. Written on every change (not only when the
+	// voice ends) so the style also survives a bar line and a parse that stops
+	// without another voice following.
+	const saveVoiceHeadShape = () => {
+		headShapeByVoice.set(headKey(), { shape: currentHeadShape, stack: headShapeStack });
+		xNotePending = false;
+	};
+	// Entering a voice (first bar: empty, so the default head style applies).
+	const loadVoiceHeadShape = () => {
+		const saved = headShapeByVoice.get(headKey());
+		currentHeadShape = saved ? saved.shape : undefined;
+		headShapeStack = saved ? saved.stack : [];
+		xNotePending = false;
+	};
 	// The hairpin last opened (\\< or \\>), so `\!` can close the right one.
 	let lastHairpin = undefined;
 
@@ -309,6 +340,12 @@
 		currentDuration = { division: 4, dots: 0 };
 		numericTimeSignature = false;
 		currentOttava = 0;
+		currentHeadShape = undefined;
+		headShapeStack = [];
+		xNotePending = false;
+		headShapeByVoice.clear();
+		headPart = 0;
+		headVoice = 0;
 		parseWarnings = [];
 	};
 
@@ -378,6 +415,9 @@
 
 \"([^\"\\]|\\.)*\"				return 'STRING'
 
+// Bare clef name (`\clef percussion`, LilyPond style) — must precede the plain
+// `\clef` rule. A quoted name still goes through CMD_CLEF below.
+\\clef[ \t]+[A-Za-z][A-Za-z0-9_]*		return 'CMD_CLEF_BARE'
 "\\clef"						return 'CMD_CLEF'
 "\\key"							return 'CMD_KEY'
 "\\time"						return 'CMD_TIME'
@@ -389,6 +429,7 @@
 \\omit[ \t]+(?:Score|Staff)\.BarLine\b			return 'CMD_OMIT_BAR_LINE'
 "\\defaultTimeSignature"		return 'CMD_DEFAULT_TIME_SIG'
 "\\tempo"						return 'CMD_TEMPO'
+"\\staffLineCount"				return 'CMD_STAFF_LINE_COUNT'
 "\\staff"						return 'CMD_STAFF'
 "\\grace"						return 'CMD_GRACE'
 "\\times"						return 'CMD_TIMES'
@@ -435,9 +476,13 @@
 \\arpeggio(?![a-zA-Z])					return 'ORN_ARPEGGIO'
 \\breathe(?![a-zA-Z])						return 'ORN_BREATHE'
 \\caesura(?![a-zA-Z])						return 'ORN_CAESURA'
+// The longer names must come first: Jison takes the first matching rule, and
+// `\xNote` also matches the head of `\xNotesOn`.
+"\\xNotesOn"					return 'CMD_XNOTES_ON'
+"\\xNotesOff"					return 'CMD_XNOTES_OFF'
 "\\xNote"						return 'CMD_XNOTE'
 "\\improvisationOn"				return 'CMD_IMPROV_ON'
-"\\improvisationOff"				return 'CMD_IMPROV_OFF'
+"\\improvisationOff"			return 'CMD_IMPROV_OFF'
 \\glissando(?![a-zA-Z])					return 'CMD_GLISSANDO'
 \\breve(?![a-zA-Z])						return 'CMD_BREVE'
 
@@ -577,11 +622,17 @@ measures
 	| measures '|'								{ $$ = $1; }
 	;
 
+// Each bar starts a fresh set of voices: restore voice 0's notehead style
+// before its events are parsed (the style persists across bars).
+measure_start
+	: /* empty */								%{ headPart = 0; headVoice = 0; loadVoiceHeadShape(); %}
+	;
+
 measure_content
-	: parts									%{
+	: measure_start parts									%{
 		// Check \partial declarations: warn if declared duration ≠ actual voice ticks
 		let partialDur = null;
-		outer: for (const p of $1) {
+		outer: for (const p of $2) {
 			for (const v of p.voices) {
 				for (const e of v.events) {
 					if (e && e.type === 'context' && e.partial) {
@@ -593,7 +644,7 @@ measure_content
 		}
 		if (partialDur) {
 			const declared = durationTicks(partialDur);
-			for (const p of $1) {
+			for (const p of $2) {
 				for (const v of p.voices) {
 					const actual = voiceEventTicks(v.events);
 					if (actual > 0 && actual !== declared) {
@@ -605,7 +656,7 @@ measure_content
 				}
 			}
 		}
-		$$ = measure($1, currentKey, currentTimeSig, partialDur ? true : undefined);
+		$$ = measure($2, currentKey, currentTimeSig, partialDur ? true : undefined);
 	%}
 	;
 
@@ -629,12 +680,18 @@ parts
 	;
 
 part_start
-	: /* empty */								%{ currentStaff = 1; currentOttava = 0; %}
+	: /* empty */								%{ currentStaff = 1; currentOttava = 0; saveVoiceHeadShape(); headPart++; headVoice = 0; loadVoiceHeadShape(); %}
 	;
 
 part_voices
 	: voice_block								{ $$ = [voice(currentStaff, $1.events, $1.lyrics, $1.figures)]; }
-	| part_voices VOICE_SEP voice_block			{ $$ = $1.concat([voice(currentStaff, $3.events, $3.lyrics, $3.figures)]); }
+	| part_voices VOICE_SEP voice_start voice_block	{ $$ = $1.concat([voice(currentStaff, $4.events, $4.lyrics, $4.figures)]); }
+	;
+
+// Reduces right after `\\` is shifted, i.e. before the next voice's events are
+// parsed — when that voice's notehead style must be loaded.
+voice_start
+	: /* empty */								%{ saveVoiceHeadShape(); headVoice++; loadVoiceHeadShape(); %}
 	;
 
 voice_block
@@ -726,9 +783,11 @@ dots
 	;
 
 head_shape_cmd
-	: CMD_XNOTE									%{ currentHeadShape = 'x'; xNotePending = true; $$ = null; %}
-	| CMD_IMPROV_ON								%{ currentHeadShape = 'slash'; $$ = null; %}
-	| CMD_IMPROV_OFF							%{ currentHeadShape = undefined; $$ = null; %}
+	: CMD_XNOTE									%{ xNotePending = true; $$ = null; %}
+	| CMD_XNOTES_ON								%{ headShapeStack.push(currentHeadShape); currentHeadShape = 'x'; saveVoiceHeadShape(); $$ = null; %}
+	| CMD_XNOTES_OFF							%{ currentHeadShape = headShapeStack.length ? headShapeStack.pop() : undefined; saveVoiceHeadShape(); $$ = null; %}
+	| CMD_IMPROV_ON								%{ currentHeadShape = 'slash'; headShapeStack = []; saveVoiceHeadShape(); $$ = null; %}
+	| CMD_IMPROV_OFF							%{ currentHeadShape = undefined; headShapeStack = []; saveVoiceHeadShape(); $$ = null; %}
 	;
 
 rest_event
@@ -746,6 +805,7 @@ context_event
 	| partial_cmd								-> contextChange({ partial: $1 })
 	| tempo_cmd									-> contextChange({ tempo: $1 })
 	| staff_cmd									-> contextChange({ staff: $1 })
+	| staff_line_count_cmd						-> ($1 ? contextChange({ staffLines: $1.lines }) : null)
 	| ottava_cmd								-> contextChange({ ottava: $1 })
 	| stem_cmd									-> contextChange({ stemDirection: $1 })
 	| numeric_time_sig_cmd						-> null
@@ -765,6 +825,25 @@ omit_cmd
 
 clef_cmd
 	: CMD_CLEF STRING							-> $2.slice(1, -1)
+	// `\clef percussion`: the token text is `\clef percussion`, so drop the command.
+	| CMD_CLEF_BARE								-> $1.replace(/^\\clef\s+/, '')
+	;
+
+staff_line_count_cmd
+	: CMD_STAFF_LINE_COUNT '#' NUMBER			%{
+		const lineCount = Number($3);
+		// Even counts are not supported yet: LilyPond keeps the middle line, which
+		// then falls in a space that no clef line can express (the encoder would
+		// misplace every pitch). Odd counts only.
+		if (lineCount > 0 && lineCount % 2 === 0) {
+			const msg = `\\staffLineCount #${lineCount}: even line counts are not supported, keeping #5`;
+			console.warn('[lilylet] ' + msg);
+			parseWarnings.push({ type: 'staff-line-count', message: msg });
+		}
+		// Rejected: an even count would misplace every pitch, so the staff keeps
+		// whatever count it already had.
+		$$ = (lineCount > 0 && lineCount % 2 === 1) ? ({ lines: lineCount }) : null;
+	%}
 	;
 
 key_cmd

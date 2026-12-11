@@ -480,6 +480,11 @@ const serializeContextChange = (event: ContextChange): string => {
 		parts.push('\\clef "' + (CLEF_MAP[event.clef] ?? event.clef) + '"');
 	}
 
+	// Staff line count
+	if (event.staffLines !== undefined) {
+		parts.push('\\staffLineCount #' + event.staffLines);
+	}
+
 	// Key signature
 	if (event.key) {
 		let keyStr = String(event.key.pitch);
