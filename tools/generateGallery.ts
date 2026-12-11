@@ -52,6 +52,7 @@ const getCategory = (name: string): string => {
     if (name.startsWith('tuplets-')) return 'tuplets';
     if (name.startsWith('noteheads-')) return 'noteheads';
     if (name.startsWith('cross-staves-')) return 'cross-staves';
+    if (name.startsWith('staff-lines-')) return 'staff-lines';
     if (name.startsWith('staves-')) return 'staves';
     if (name.startsWith('instrument-')) return 'instrument';
     if (name.startsWith('lyrics-')) return 'lyrics';
