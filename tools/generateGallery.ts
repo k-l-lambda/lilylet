@@ -50,6 +50,7 @@ const getCategory = (name: string): string => {
     if (name.startsWith('time-signatures-')) return 'time-signatures';
     if (name.startsWith('tremolos-')) return 'tremolos';
     if (name.startsWith('tuplets-')) return 'tuplets';
+    if (name.startsWith('noteheads-')) return 'noteheads';
     if (name.startsWith('cross-staves-')) return 'cross-staves';
     if (name.startsWith('staves-')) return 'staves';
     if (name.startsWith('instrument-')) return 'instrument';
@@ -57,7 +58,7 @@ const getCategory = (name: string): string => {
     if (name.startsWith('text-')) return 'markup';
     if (name.startsWith('demo-')) return 'demo';
     if (name === 'comments') return 'other';
-    if (name === 'headers') return 'other';
+    if (name.startsWith('headers')) return 'other';
     return 'other';
 };
 
