@@ -1,0 +1,4 @@
+\time 4/4 \staff "1" \clef "treble" e''4\p f g a \\
+\staff "2" \clef "bass" c4 g e g |
+\staff "1" b'4\f c d e \\
+\staff "2" c4 g e g |

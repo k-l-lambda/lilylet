@@ -35,6 +35,7 @@ import { gmProgramOf } from "./gmInstruments";
 import { parseMeasureLayout, expandMeasureLayout, decomposeToSegments } from "./measureLayout";
 import { clefBaseName, clefSuffixTransposition } from "./clefTransposition";
 import { tremoloWrittenDuration, tremoloStrokes, tremoloTotalWhole, quarterBpm } from "./tremolo";
+import { computeVelocities } from "./velocity";
 
 
 // MEI key signatures: positive = sharps, negative = flats
@@ -270,6 +271,11 @@ const ACCIDENTALS: Record<string, string> = {
 };
 
 
+// MIDI velocity per note/tremolo event of the document being encoded (velocity.ts).
+// Set once per encode(); encode() is synchronous, like the id counter state.
+let noteVelocities: WeakMap<object, number> = new WeakMap();
+
+
 // Articulation to MEI artic
 const ARTIC_MAP: Record<string, string> = {
 	staccato: "stacc",
@@ -502,6 +508,7 @@ const buildNoteElement = (
 			lyricXml?: string;
 		headShape?: 'x' | 'slash';
 		staffOffset?: number;
+		vel?: number;
 	} = {},
 	noteId?: string
 ): string => {
@@ -530,6 +537,9 @@ const buildNoteElement = (
 	// x / slash noteheads (\xNote, \improvisationOn) are an attribute of every note
 	// of the chord, so this is emitted whether or not the note sits in one.
 	if (options.headShape) attrs += ` head.shape="${options.headShape}"`;
+	// MIDI velocity from dynamics/hairpins/accents (velocity.ts). Verovio reads it per
+	// note, so chord members carry it too.
+	if (options.vel !== undefined) attrs += ` vel="${options.vel}"`;
 
 	const hasChildren = !inChord && ((options.artics && options.artics.length > 0) || !!options.lyricXml);
 
@@ -776,7 +786,8 @@ const noteEventToMEI = (
 	lyricXml: string = '',
 	clefOctave: number = 0,
 	tieStartPitches?: Pitch[],
-	staffOffset: number = 0
+	staffOffset: number = 0,
+	vel?: number
 ): NoteEventResult => {
 	const dur = DURATIONS[event.duration.division] || "4";
 	const dots = event.duration.dots || 0;
@@ -818,6 +829,7 @@ const noteEventToMEI = (
 		tremolo: event.tremolo ?? markOptions.tremolo,
 		headShape: event.headShape,
 		staffOffset,
+		vel,
 	};
 
 	// A tie continuation normally does not reprint the accidental: the sign was shown
@@ -895,7 +907,7 @@ const noteEventToMEI = (
 		// Tie end on the individual note when it continues a pending tie. (The chord's
 		// own @tie covers starts/medials, so skip this when the chord also starts one.)
 		const innerTie: 't' | undefined = !markOptions.tieStart && tiedIn[pi] ? 't' : undefined;
-		result += buildNoteElement(pitch, dur, dots, indent + '    ', true, { headShape: noteOptions.headShape, tie: innerTie });
+		result += buildNoteElement(pitch, dur, dots, indent + '    ', true, { headShape: noteOptions.headShape, tie: innerTie, vel });
 	}
 
 	// Artics for chord - group by placement
@@ -1113,7 +1125,7 @@ const tupletEventToMEI = (event: TupletEvent, indent: string, layerStaff?: numbe
 				: noteEvent;
 			const lyricXml = lyricCursors.length ? lyricXmlForEvent(lyricCursors, noteIndent + '    ') : '';
 				const carryTieEnd = pendingTieIn.length > 0 && noteEvent.pitches.some(p => pitchContinuesTie(p, pendingTieIn));
-				const result = noteEventToMEI(effectiveNoteEvent, noteIndent, layerStaff, carryTieEnd, contextStemDir, keyFifths, ottavaShift, measureAccidentals, lyricXml, clefOctaveShift(activeClef), carryTieEnd ? pendingTieIn : undefined);
+				const result = noteEventToMEI(effectiveNoteEvent, noteIndent, layerStaff, carryTieEnd, contextStemDir, keyFifths, ottavaShift, measureAccidentals, lyricXml, clefOctaveShift(activeClef), carryTieEnd ? pendingTieIn : undefined, 0, noteVelocities.get(noteEvent));
 				if (carryTieEnd) pendingTieIn = [];
 			xml += result.xml;
 
@@ -1230,6 +1242,8 @@ const tremoloEventToMEI = (event: TremoloEvent, indent: string, keyFifths: numbe
 	const written = tremoloWrittenDuration(event);
 	const noteDur = DURATIONS[written.division] || "4";
 	const dotsAttr = written.dots > 0 ? ` dots="${written.dots}"` : '';
+	const vel = noteVelocities.get(event);
+	const velAttr = vel !== undefined ? ` vel="${vel}"` : '';
 
 	let result = `${indent}<fTrem xml:id="${ftremId}" beams="${beams}">\n`;
 
@@ -1240,6 +1254,7 @@ const tremoloEventToMEI = (event: TremoloEvent, indent: string, keyFifths: numbe
 		if (pitch.accid) attrs += ` accid="${pitch.accid}"`;
 		if (pitch.octGes !== undefined) attrs += ` oct.ges="${pitch.octGes}"`;
 		if (pitch.accidGes) attrs += ` accid.ges="${pitch.accidGes}"`;
+		attrs += velAttr;
 		result += `${indent}    <note ${attrs} />\n`;
 	} else if (event.pitchA.length > 1) {
 		result += `${indent}    <chord xml:id="${generateId('chord')}" dur="${noteDur}"${dotsAttr}>\n`;
@@ -1249,6 +1264,7 @@ const tremoloEventToMEI = (event: TremoloEvent, indent: string, keyFifths: numbe
 			if (pitch.accid) attrs += ` accid="${pitch.accid}"`;
 			if (pitch.octGes !== undefined) attrs += ` oct.ges="${pitch.octGes}"`;
 			if (pitch.accidGes) attrs += ` accid.ges="${pitch.accidGes}"`;
+			attrs += velAttr;
 			result += `${indent}        <note ${attrs} />\n`;
 		}
 		result += `${indent}    </chord>\n`;
@@ -1261,6 +1277,7 @@ const tremoloEventToMEI = (event: TremoloEvent, indent: string, keyFifths: numbe
 		if (pitch.accid) attrs += ` accid="${pitch.accid}"`;
 		if (pitch.octGes !== undefined) attrs += ` oct.ges="${pitch.octGes}"`;
 		if (pitch.accidGes) attrs += ` accid.ges="${pitch.accidGes}"`;
+		attrs += velAttr;
 		result += `${indent}    <note ${attrs} />\n`;
 	} else if (event.pitchB.length > 1) {
 		result += `${indent}    <chord xml:id="${generateId('chord')}" dur="${noteDur}"${dotsAttr}>\n`;
@@ -1270,6 +1287,7 @@ const tremoloEventToMEI = (event: TremoloEvent, indent: string, keyFifths: numbe
 			if (pitch.accid) attrs += ` accid="${pitch.accid}"`;
 			if (pitch.octGes !== undefined) attrs += ` oct.ges="${pitch.octGes}"`;
 			if (pitch.accidGes) attrs += ` accid.ges="${pitch.accidGes}"`;
+			attrs += velAttr;
 			result += `${indent}        <note ${attrs} />\n`;
 		}
 		result += `${indent}    </chord>\n`;
@@ -1671,7 +1689,7 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 					: noteEvent;
 
 				const eventLyricXml = isGraceNote ? '' : lyricXmlForEvent(lyricCursors, currentIndent + '    ');
-			const result = noteEventToMEI(effectiveNoteEvent, currentIndent, voice.staff, tieEnd, currentStemDirection, keyFifths, currentOttavaShift, measureAccidentals, eventLyricXml, clefOctaveShift(currentClef), tieEnd ? pendingTiePitches : undefined, staffOffset);
+			const result = noteEventToMEI(effectiveNoteEvent, currentIndent, voice.staff, tieEnd, currentStemDirection, keyFifths, currentOttavaShift, measureAccidentals, eventLyricXml, clefOctaveShift(currentClef), tieEnd ? pendingTiePitches : undefined, staffOffset, noteVelocities.get(noteEvent));
 				xml += result.xml;
 				lastNoteId = result.elementId;
 				lastNoteTick = ottavaTick;
@@ -3383,6 +3401,8 @@ const encode = (doc: LilyletDoc, options: MEIEncoderOptions = {}): string => {
 	if (shouldAutoBeam) {
 		applyAutoBeam(doc);
 	}
+
+	noteVelocities = computeVelocities(doc);
 
 	// Build MEI document
 	const xmlDecl = options.xmlDeclaration !== false
