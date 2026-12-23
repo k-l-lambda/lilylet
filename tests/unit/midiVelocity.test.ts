@@ -112,16 +112,17 @@ const main = async () => {
 		eq(vels(String.raw`\clef "treble" c'4\p \grace d8 e4\f f`), [49, 96, 96, 96], 'velocities');
 	});
 
-	test('string GM programs are offset down to match the soundfont', () => {
-		// MuseScore_General's string presets are much louder than its piano (velocity.ts
-		// PROGRAM_VELOCITY_OFFSET): \f = 96 plays at 86 on Strings/Cello, piano unchanged.
+	test('GM programs are trimmed in dB to match the soundfont', () => {
+		// velocity.ts PROGRAM_GAIN_DB: piano +3 dB, strings -5 dB. With FluidSynth's
+		// attenuation_dB(v) = 40 log10(127/v), a d dB trim scales velocity by 10^(d/40):
+		// \f = 96 plays at 114 on Piano, 72 on Strings/Cello.
 		// Note-ons at one tick are returned high pitch first: upper strings, piano, cello.
 		const code = String.raw`[staves "pr,upper,lower"]
 [instrument-pr "Piano" "Pno."]
 [instrument-upper "Strings" "Str."]
 [instrument-lower "Cello" "Vc."]
 \clef "treble" c'4\f \\\ \clef "treble" c''4\f \\\ \clef "bass" c4\f`;
-		eq(vels(code), [86, 96, 86], 'velocities');
+		eq(vels(code), [72, 114, 72], 'velocities');
 	});
 
 	test('unmapped instruments keep the written level', () => {

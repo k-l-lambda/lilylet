@@ -39,15 +39,19 @@ import { parseStaffLayout } from "./staffLayout";
 export const DEFAULT_VELOCITY = 90;
 
 /**
- * Per-GM-program velocity offset, in velocity units. MuseScore_General (gm.sf3, the
- * soundfont both players use) is unbalanced between presets: its string samples are
- * ~11 dB hotter than the piano's and the presets carry far less attenuation, so
- * strings written at the same dynamic sound much louder. Offset their velocity down
- * so written dynamics stay balanced; adjust the table to retune.
+ * Per-GM-program loudness trim, in dB. MuseScore_General (gm.sf3, the soundfont both
+ * players use) is unbalanced between presets: its string presets are much hotter
+ * than the piano at the same velocity.
+ *
+ * FluidSynth's default velocity → attenuation modulator is concave:
+ *   attenuation_dB(v) = 40 * log10(127 / v)
+ * so scaling velocity by k changes loudness by -40 * log10(k) dB, i.e. a trim of
+ * d dB scales velocity by 10^(d/40). Adjust the table to retune.
  */
-export const PROGRAM_VELOCITY_OFFSET: Record<number, number> = {
-	40: -10, 41: -10, 42: -10, 43: -10, 44: -10, 45: -10,	// violin, viola, cello, contrabass, tremolo, pizzicato
-	48: -10, 49: -10, 50: -10, 51: -10,					// string ensembles / synth strings
+export const PROGRAM_GAIN_DB: Record<number, number> = {
+	0: 3, 1: 3, 2: 3, 3: 3,								// acoustic / grand pianos
+	40: -5, 41: -5, 42: -5, 43: -5, 44: -5, 45: -5,		// violin, viola, cello, contrabass, tremolo, pizzicato
+	48: -5, 49: -5, 50: -5, 51: -5,						// string ensembles / synth strings
 };
 
 // MuseScore 4's dynamic velocities. The live editor and blog players synthesize with
@@ -161,7 +165,7 @@ const walk = (events: any[], start: number, scale: number, items: Item[], next: 
 
 interface Span { t0: number; l0: number; tT: number; l1: number }
 
-const velocitiesOfPart = (items: Item[], out: WeakMap<object, number>, offset: number = 0): void => {
+const velocitiesOfPart = (items: Item[], out: WeakMap<object, number>, gainDb: number = 0): void => {
 	items.sort((a, b) => a.tick - b.tick || RANK[a.kind] - RANK[b.kind] || a.seq - b.seq);
 	const onsets = [...new Set(items.filter(i => i.kind === 'note').map(i => i.tick))];
 
@@ -245,7 +249,7 @@ const velocitiesOfPart = (items: Item[], out: WeakMap<object, number>, offset: n
 						if (boost) vel = Math.max(vel ?? 0, b + boost);
 					}
 				}
-				if (vel !== undefined) out.set(it.key, clamp(vel + offset));
+				if (vel !== undefined) out.set(it.key, clamp(vel * Math.pow(10, gainDb / 40)));
 			}
 				break;
 		}
@@ -322,7 +326,7 @@ export const computeVelocities = (doc: LilyletDoc): WeakMap<object, number> => {
 	partItems.forEach((items, pi) => {
 		if (!items) return;
 		const program = programs[pi];
-		velocitiesOfPart(items, out, program !== undefined ? PROGRAM_VELOCITY_OFFSET[program] || 0 : 0);
+		velocitiesOfPart(items, out, program !== undefined ? PROGRAM_GAIN_DB[program] || 0 : 0);
 	});
 	return out;
 };
