@@ -258,6 +258,51 @@ const PERCUSSION_NAMES = new Set([
 	"percussion kit", "percussion set",
 ]);
 
+// Named percussion instruments → GM Standard drum-kit key (note number). A staff
+// labelled with one of these gets @pnum on its notes so the drum itself sounds
+// instead of the written staff position (all gm.sf3 Standard-kit samples exist
+// for these keys).
+const PERCUSSION_DRUM_NOTES: { [name: string]: number } = {
+	"bass drum": 36, "bass drum 1": 36, "kick": 36, "kick drum": 36,
+	"acoustic bass drum": 35,
+	"snare": 38, "snare drum": 38, "acoustic snare": 38, "electric snare": 40,
+	"low tom": 45, "low floor tom": 41, "floor tom": 41, "high floor tom": 43,
+	"high tom": 50, "mid tom": 47, "low-mid tom": 47, "hi-mid tom": 48,
+	"hi-hat": 42, "hihat": 42, "hi hat": 42, "closed hi-hat": 42, "hi-hat closed": 42,
+	"open hi-hat": 46, "hi-hat open": 46, "pedal hi-hat": 44, "hi-hat pedal": 44,
+	"shaker": 82, "small shaker": 82, "maracas": 70,
+	"crash": 49, "crash cymbal": 49, "crash cymbal 1": 49, "crash 1": 49, "crash cymbal 2": 57,
+	"ride": 51, "ride cymbal": 51, "ride cymbal 1": 51, "ride cymbal 2": 59, "bell ride": 53,
+	"china cymbal": 52, "splash cymbal": 55,
+	"clap": 39, "hand clap": 39,
+	"cowbell": 56, "tambourine": 54, "triangle": 81,
+	"woodblock": 76, "claves": 75, "high conga": 63, "low conga": 64, "bongo": 60,
+};
+
+const lookupDrumNote = (norm: string): number | undefined => {
+	if (norm in PERCUSSION_DRUM_NOTES) return PERCUSSION_DRUM_NOTES[norm];
+	if (norm.endsWith("s") && norm.slice(0, -1) in PERCUSSION_DRUM_NOTES)
+		return PERCUSSION_DRUM_NOTES[norm.slice(0, -1)];
+	return undefined;
+};
+
+/** GM Standard drum-kit key for a named percussion instrument, if known. */
+export const percussionDrumNoteOf = (name: string | undefined | null): number | undefined => {
+	if (!name) return undefined;
+	const norm = normalizeInstrumentName(name);
+	const direct = lookupDrumNote(norm);
+	if (direct !== undefined) return direct;
+	// Slash-combined names ("Hi-Hat / Shaker"): take the first part that names a drum.
+	const parts = norm.split("/");
+	if (parts.length > 1) {
+		for (const part of parts) {
+			const hit = lookupDrumNote(part.trim());
+			if (hit !== undefined) return hit;
+		}
+	}
+	return undefined;
+};
+
 const lookupPercussion = (norm: string): boolean => {
 	if (PERCUSSION_NAMES.has(norm)) return true;
 	if (norm.endsWith("s") && PERCUSSION_NAMES.has(norm.slice(0, -1))) return true;
@@ -267,7 +312,8 @@ const lookupPercussion = (norm: string): boolean => {
 /** Whether an instrument name denotes GM percussion (channel 9 drum kit). */
 export const isPercussionInstrument = (name: string | undefined | null): boolean => {
 	if (!name) return false;
-	return lookupPercussion(normalizeInstrumentName(name));
+	const norm = normalizeInstrumentName(name);
+	return lookupPercussion(norm) || percussionDrumNoteOf(name) !== undefined;
 };
 
 // Look up a single normalized name: exact match, else de-pluralized

@@ -31,7 +31,7 @@ import {
 	DYNAMIC_NAMES,
 } from "./types";
 import { parseStaffLayout, StaffGroup, StaffGroupType } from "./staffLayout";
-import { gmProgramOf, isPercussionInstrument, PERCUSSION_CHANNEL } from "./gmInstruments";
+import { gmProgramOf, isPercussionInstrument, percussionDrumNoteOf, PERCUSSION_CHANNEL } from "./gmInstruments";
 import { parseMeasureLayout, expandMeasureLayout, decomposeToSegments } from "./measureLayout";
 import { clefBaseName, clefSuffixTransposition } from "./clefTransposition";
 import { tremoloWrittenDuration, tremoloStrokes, tremoloTotalWhole, quarterBpm } from "./tremolo";
@@ -509,6 +509,7 @@ const buildNoteElement = (
 		headShape?: 'x' | 'slash';
 		staffOffset?: number;
 		vel?: number;
+		pnum?: number;
 	} = {},
 	noteId?: string
 ): string => {
@@ -540,6 +541,10 @@ const buildNoteElement = (
 	// MIDI velocity from dynamics/hairpins/accents (velocity.ts). Verovio reads it per
 	// note, so chord members carry it too.
 	if (options.vel !== undefined) attrs += ` vel="${options.vel}"`;
+	// GM drum-kit key for a named percussion instrument: Verovio's MIDI export
+	// uses @pnum as the sounded note when present, while @pname/@oct still lay
+	// the note out on the staff.
+	if (options.pnum !== undefined) attrs += ` pnum="${options.pnum}"`;
 
 	const hasChildren = !inChord && ((options.artics && options.artics.length > 0) || !!options.lyricXml);
 
@@ -787,7 +792,8 @@ const noteEventToMEI = (
 	clefOctave: number = 0,
 	tieStartPitches?: Pitch[],
 	staffOffset: number = 0,
-	vel?: number
+	vel?: number,
+	drumNote?: number
 ): NoteEventResult => {
 	const dur = DURATIONS[event.duration.division] || "4";
 	const dots = event.duration.dots || 0;
@@ -830,6 +836,7 @@ const noteEventToMEI = (
 		headShape: event.headShape,
 		staffOffset,
 		vel,
+		pnum: drumNote,
 	};
 
 	// A tie continuation normally does not reprint the accidental: the sign was shown
@@ -907,7 +914,7 @@ const noteEventToMEI = (
 		// Tie end on the individual note when it continues a pending tie. (The chord's
 		// own @tie covers starts/medials, so skip this when the chord also starts one.)
 		const innerTie: 't' | undefined = !markOptions.tieStart && tiedIn[pi] ? 't' : undefined;
-		result += buildNoteElement(pitch, dur, dots, indent + '    ', true, { headShape: noteOptions.headShape, tie: innerTie, vel });
+		result += buildNoteElement(pitch, dur, dots, indent + '    ', true, { headShape: noteOptions.headShape, tie: innerTie, vel, pnum: noteOptions.pnum });
 	}
 
 	// Artics for chord - group by placement
@@ -1059,7 +1066,7 @@ const pitchContinuesTie = (p: Pitch, starts: Pitch[] | undefined): boolean =>
 	!!starts?.some(s => s.phonet === p.phonet && s.octave === p.octave);
 
 // Convert TupletEvent to MEI
-const tupletEventToMEI = (event: TupletEvent, indent: string, layerStaff?: number, keyFifths: number = 0, currentStaff?: number, ottavaShift: number = 0, inParentBeam: boolean = false, measureAccidentals?: Map<string, string>, currentClef?: string, lyricCursors: LyricCursor[] = [], contextStemDir?: StemDirection, initialTiePitches: Pitch[] = [], staffLines: number = 5): TupletEventResult => {
+const tupletEventToMEI = (event: TupletEvent, indent: string, layerStaff?: number, keyFifths: number = 0, currentStaff?: number, ottavaShift: number = 0, inParentBeam: boolean = false, measureAccidentals?: Map<string, string>, currentClef?: string, lyricCursors: LyricCursor[] = [], contextStemDir?: StemDirection, initialTiePitches: Pitch[] = [], staffLines: number = 5, drumNotes?: Record<number, number>, staffOffset: number = 0): TupletEventResult => {
 	// LilyPond \times 2/3 means "multiply duration by 2/3"
 	// So 3 notes × 2/3 = 2 beats worth (3 in time of 2)
 	// MEI: num = number of notes written, numbase = normal equivalent
@@ -1125,7 +1132,8 @@ const tupletEventToMEI = (event: TupletEvent, indent: string, layerStaff?: numbe
 				: noteEvent;
 			const lyricXml = lyricCursors.length ? lyricXmlForEvent(lyricCursors, noteIndent + '    ') : '';
 				const carryTieEnd = pendingTieIn.length > 0 && noteEvent.pitches.some(p => pitchContinuesTie(p, pendingTieIn));
-				const result = noteEventToMEI(effectiveNoteEvent, noteIndent, layerStaff, carryTieEnd, contextStemDir, keyFifths, ottavaShift, measureAccidentals, lyricXml, clefOctaveShift(activeClef), carryTieEnd ? pendingTieIn : undefined, 0, noteVelocities.get(noteEvent));
+				const drumNote = drumNotes?.[(effectiveStaff ?? layerStaff ?? 1) + staffOffset];
+				const result = noteEventToMEI(effectiveNoteEvent, noteIndent, layerStaff, carryTieEnd, contextStemDir, keyFifths, ottavaShift, measureAccidentals, lyricXml, clefOctaveShift(activeClef), carryTieEnd ? pendingTieIn : undefined, 0, noteVelocities.get(noteEvent), drumNote);
 				if (carryTieEnd) pendingTieIn = [];
 			xml += result.xml;
 
@@ -1181,7 +1189,7 @@ const tupletEventToMEI = (event: TupletEvent, indent: string, layerStaff?: numbe
 			// Nested tuplet: recurse, and lift its control events into this tuplet so
 			// slurs/hairpins/dynamics inside it still reach the layer.
 			const nestedIndent = beamOpen ? baseIndent + '    ' : baseIndent;
-			const nested = tupletEventToMEI(e as TupletEvent, nestedIndent, layerStaff, keyFifths, effectiveStaff, ottavaShift, inParentBeam, measureAccidentals, activeClef, [], contextStemDir, pendingTieIn);
+			const nested = tupletEventToMEI(e as TupletEvent, nestedIndent, layerStaff, keyFifths, effectiveStaff, ottavaShift, inParentBeam, measureAccidentals, activeClef, [], contextStemDir, pendingTieIn, staffLines, drumNotes, staffOffset);
 			xml += nested.xml;
 			if (!firstNoteId) firstNoteId = nested.firstNoteId;
 			lastNoteId = nested.lastNoteId ?? lastNoteId;
@@ -1230,7 +1238,7 @@ const tupletEventToMEI = (event: TupletEvent, indent: string, layerStaff?: numbe
 
 
 // Convert TremoloEvent to MEI (fingered tremolo - alternating between two notes)
-const tremoloEventToMEI = (event: TremoloEvent, indent: string, keyFifths: number = 0, ottavaShift: number = 0, measureAccidentals?: Map<string, string>, clefOctave: number = 0): string => {
+const tremoloEventToMEI = (event: TremoloEvent, indent: string, keyFifths: number = 0, ottavaShift: number = 0, measureAccidentals?: Map<string, string>, clefOctave: number = 0, drumNote?: number): string => {
 	const ftremId = generateId('fTrem');
 
 	// `\repeat tremolo 4 { c16 d16 }` lasts 4 × 2 sixteenths = a half note. In LilyPond
@@ -1243,7 +1251,7 @@ const tremoloEventToMEI = (event: TremoloEvent, indent: string, keyFifths: numbe
 	const noteDur = DURATIONS[written.division] || "4";
 	const dotsAttr = written.dots > 0 ? ` dots="${written.dots}"` : '';
 	const vel = noteVelocities.get(event);
-	const velAttr = vel !== undefined ? ` vel="${vel}"` : '';
+	const velAttr = (vel !== undefined ? ` vel="${vel}"` : '') + (drumNote !== undefined ? ` pnum="${drumNote}"` : '');
 
 	let result = `${indent}<fTrem xml:id="${ftremId}" beams="${beams}">\n`;
 
@@ -1474,7 +1482,7 @@ const getEventBeamMarks = (event: NoteEvent | RestEvent | TupletEvent | TimesEve
 };
 
 // Encode a layer (voice)
-const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePitches: Pitch[] = [], keyFifths: number = 0, initialClef?: Clef, initialSlurs: { startId: string; token?: string }[] = [], initialHairpin: { form: 'cres' | 'dim'; startId: string } | null = null, initialOctave: PendingOctave | null = null, initialGliss: string | null = null, staffOffset: number = 0, staffOttavaMap: Record<number, { points: { tick: number; sub: number; shift: number }[]; initial: number }> | null = null, staffLines: number = 5): LayerResult => {
+const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePitches: Pitch[] = [], keyFifths: number = 0, initialClef?: Clef, initialSlurs: { startId: string; token?: string }[] = [], initialHairpin: { form: 'cres' | 'dim'; startId: string } | null = null, initialOctave: PendingOctave | null = null, initialGliss: string | null = null, staffOffset: number = 0, staffOttavaMap: Record<number, { points: { tick: number; sub: number; shift: number }[]; initial: number }> | null = null, staffLines: number = 5, drumNotes?: Record<number, number>): LayerResult => {
 	const layerId = generateId("layer");
 	let xml = `${indent}<layer xml:id="${layerId}" n="${layerN}">\n`;
 
@@ -1689,7 +1697,8 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 					: noteEvent;
 
 				const eventLyricXml = isGraceNote ? '' : lyricXmlForEvent(lyricCursors, currentIndent + '    ');
-			const result = noteEventToMEI(effectiveNoteEvent, currentIndent, voice.staff, tieEnd, currentStemDirection, keyFifths, currentOttavaShift, measureAccidentals, eventLyricXml, clefOctaveShift(currentClef), tieEnd ? pendingTiePitches : undefined, staffOffset, noteVelocities.get(noteEvent));
+			const noteDrumNote = drumNotes?.[currentStaff + staffOffset];
+			const result = noteEventToMEI(effectiveNoteEvent, currentIndent, voice.staff, tieEnd, currentStemDirection, keyFifths, currentOttavaShift, measureAccidentals, eventLyricXml, clefOctaveShift(currentClef), tieEnd ? pendingTiePitches : undefined, staffOffset, noteVelocities.get(noteEvent), noteDrumNote);
 				xml += result.xml;
 				lastNoteId = result.elementId;
 				lastNoteTick = ottavaTick;
@@ -1849,7 +1858,7 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 				// Pass beamElementOpen to tuplet so it knows not to create its own beam
 				// A pending ottava shift applies to the tuplet's notes' written octave.
 				applyPendingOttavaShift();
-				const tupletResult = tupletEventToMEI(event as TupletEvent, currentIndent, voice.staff, keyFifths, currentStaff, currentOttavaShift, beamElementOpen, measureAccidentals, currentClef, lyricCursors, currentStemDirection, pendingTiePitches, staffLines);
+				const tupletResult = tupletEventToMEI(event as TupletEvent, currentIndent, voice.staff, keyFifths, currentStaff, currentOttavaShift, beamElementOpen, measureAccidentals, currentClef, lyricCursors, currentStemDirection, pendingTiePitches, staffLines, drumNotes, staffOffset);
 				xml += tupletResult.xml;
 
 				// An ottava span can open on, run through, or close at a tuplet (common
@@ -1915,7 +1924,7 @@ const encodeLayer = (voice: Voice, layerN: number, indent: string, initialTiePit
 				break;
 			}
 			case 'tremolo':
-				xml += tremoloEventToMEI(event as TremoloEvent, currentIndent, keyFifths, currentOttavaShift, measureAccidentals, clefOctaveShift(currentClef));
+				xml += tremoloEventToMEI(event as TremoloEvent, currentIndent, keyFifths, currentOttavaShift, measureAccidentals, clefOctaveShift(currentClef), drumNotes?.[currentStaff + staffOffset]);
 				break;
 			case 'context': {
 				const ctx = event as ContextChange;
@@ -2164,7 +2173,7 @@ const buildOttavaSchedule = (voices: Voice[], staffN: number, ottavaState: Ottav
 };
 
 // Encode a staff
-const encodeStaff = (voices: Voice[], staffN: number, indent: string, tieState: TieState = {}, slurState: SlurState = {}, hairpinState: HairpinState = {}, ottavaState: OttavaState = {}, keyFifths: number = 0, initialClef?: Clef, glissState: GlissState = {}, staffOffset: number = 0, staffOttavaMap: Record<number, OttavaSchedule> | null = null, staffLines: number = 5): StaffResult => {
+const encodeStaff = (voices: Voice[], staffN: number, indent: string, tieState: TieState = {}, slurState: SlurState = {}, hairpinState: HairpinState = {}, ottavaState: OttavaState = {}, keyFifths: number = 0, initialClef?: Clef, glissState: GlissState = {}, staffOffset: number = 0, staffOttavaMap: Record<number, OttavaSchedule> | null = null, staffLines: number = 5, drumNotes?: Record<number, number>): StaffResult => {
 	const staffId = generateId("staff");
 	let xml = `${indent}<staff xml:id="${staffId}" n="${staffN}">\n`;
 	const allHairpins: HairpinSpan[] = [];
@@ -2214,7 +2223,7 @@ const encodeStaff = (voices: Voice[], staffN: number, indent: string, tieState: 
 			const initialHairpin = hairpinState[tieKey] || null;
 			const initialOctave = ottavaState[tieKey] || null;
 			const initialGliss = glissState[tieKey] || null;
-			const result = encodeLayer(voice, layerN, indent + '    ', initialTies, keyFifths, endingClef, initialSlur, initialHairpin, initialOctave, initialGliss, staffOffset, staffOttava, staffLines);
+			const result = encodeLayer(voice, layerN, indent + '    ', initialTies, keyFifths, endingClef, initialSlur, initialHairpin, initialOctave, initialGliss, staffOffset, staffOttava, staffLines, drumNotes);
 			xml += result.xml;
 			allHairpins.push(...result.hairpins);
 			allPedals.push(...result.pedals);
@@ -2446,7 +2455,7 @@ const BARLINE_TO_MEI: Record<string, string> = {
 
 // Encode a measure
 // encodeMeasure accepts mutable tieState, slurState, hairpinState, ottavaState and clefState that persist across measures
-const encodeMeasure = (measure: Measure, measureN: number, indent: string, totalStaves: number, tieState: TieState, slurState: SlurState, hairpinState: HairpinState, ottavaState: OttavaState, keyFifths: number = 0, partInfos: PartInfo[] = [], clefState: ClefState = {}, octaveEndReplacements: Record<string, string> = {}, measureIds?: string[], glissState: GlissState = {}, barHidden: boolean = false, meterUnit: number = 4, slurEndReplacements: Record<string, string> = {}, linesByStaff: Record<number, number> = {}): string => {
+const encodeMeasure = (measure: Measure, measureN: number, indent: string, totalStaves: number, tieState: TieState, slurState: SlurState, hairpinState: HairpinState, ottavaState: OttavaState, keyFifths: number = 0, partInfos: PartInfo[] = [], clefState: ClefState = {}, octaveEndReplacements: Record<string, string> = {}, measureIds?: string[], glissState: GlissState = {}, barHidden: boolean = false, meterUnit: number = 4, slurEndReplacements: Record<string, string> = {}, linesByStaff: Record<number, number> = {}, drumNotes?: Record<number, number>): string => {
 	const measureId = generateId("measure");
 	if (measureIds) measureIds.push(measureId);
 	let staffContent = '';  // Build staff content first, then add measure tag with barline
@@ -2519,7 +2528,7 @@ const encodeMeasure = (measure: Measure, measureN: number, indent: string, total
 	for (let si = 1; si <= totalStaves; si++) {
 		const voices = voicesByStaff[si] || [];
 		const initialClef = clefState[si];
-		const result = encodeStaff(voices, si, indent + '    ', tieState, slurState, hairpinState, ottavaState, keyFifths, initialClef, glissState, staffOffsets[si] || 0, staffOttavaMap, linesByStaff[si] ?? 5);
+		const result = encodeStaff(voices, si, indent + '    ', tieState, slurState, hairpinState, ottavaState, keyFifths, initialClef, glissState, staffOffsets[si] || 0, staffOttavaMap, linesByStaff[si] ?? 5, drumNotes);
 		staffContent += result.xml;
 		allHairpins.push(...result.hairpins);
 		allPedals.push(...result.pedals);
@@ -3355,6 +3364,36 @@ const encode = (doc: LilyletDoc, options: MEIEncoderOptions = {}): string => {
 	// Calculate total staff count
 	const totalStaves = partInfos.reduce((sum, info) => sum + info.maxStaff, 0);
 
+	// Named percussion instruments (Kick Drum, Snare Drum, Low Tom, …) on a staff
+	// map to a GM Standard drum-kit key via @pnum on every note of that staff.
+	// Resolve each global staff to its instrument the same way encodeScoreDef
+	// pairs layout keys: by [staves] leaf id when the layout matches, else by the
+	// part/staff numbering ("1", "3-4", …).
+	const staffDrumNotes: Record<number, number> = {};
+	{
+		const instruments = doc.metadata?.instruments || {};
+		if (Object.keys(instruments).length > 0) {
+			const layout = doc.metadata?.staves ? parseStaffLayout(doc.metadata.staves) : null;
+			const useLayout = !!layout && layout.stavesCount === totalStaves;
+			let offset = 0;
+			for (const info of partInfos) {
+				for (let ls = 1; ls <= info.maxStaff; ls++) {
+					const globalStaff = offset + ls;
+					let key: string;
+					if (useLayout && layout) {
+						key = layout.staffIds[globalStaff - 1];
+					} else {
+						key = info.maxStaff > 1 ? `${offset + 1}-${offset + info.maxStaff}` : `${globalStaff}`;
+					}
+					const name = instruments[key]?.name;
+					const drum = percussionDrumNoteOf(name);
+					if (drum !== undefined) staffDrumNotes[globalStaff] = drum;
+				}
+				offset += info.maxStaff;
+			}
+		}
+	}
+
 	// Collect initial key/time from first measure
 	let currentKey = 0;
 	let currentTimeNum = 4;
@@ -3648,7 +3687,7 @@ const encode = (doc: LilyletDoc, options: MEIEncoderOptions = {}): string => {
 		const openTag = segOpenAt.get(mIndex);
 		if (openTag) mei += openTag;
 		const measureIndent = segDecomp ? `${mIndent}${indent}` : mIndent;
-		mei += encodeMeasure(measure, mIndex, measureIndent, totalStaves, tieState, slurState, hairpinState, ottavaState, currentKey, partInfos, clefState, octaveEndReplacements, measureIds, glissState, omitStates.barHidden[mi], currentTimeDen, slurEndReplacements, linesState);
+		mei += encodeMeasure(measure, mIndex, measureIndent, totalStaves, tieState, slurState, hairpinState, ottavaState, currentKey, partInfos, clefState, octaveEndReplacements, measureIds, glissState, omitStates.barHidden[mi], currentTimeDen, slurEndReplacements, linesState, staffDrumNotes);
 		const closeTag = segCloseAt.get(mIndex);
 		if (closeTag) mei += closeTag;
 	});
