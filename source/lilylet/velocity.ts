@@ -27,14 +27,28 @@
  */
 
 import {
-	ArticulationType, HairpinType,
+	ArticulationType, ContextChange, HairpinType,
 	LilyletDoc, Mark, NoteEvent, RestEvent, TremoloEvent, TupletEvent,
 } from "./types";
 import { tremoloTotalWhole } from "./tremolo";
+import { gmProgramOf } from "./gmInstruments";
+import { parseStaffLayout } from "./staffLayout";
 
 
 /** Verovio's MIDI default, used as the base level before the first dynamic. */
 export const DEFAULT_VELOCITY = 90;
+
+/**
+ * Per-GM-program velocity offset, in velocity units. MuseScore_General (gm.sf3, the
+ * soundfont both players use) is unbalanced between presets: its string samples are
+ * ~11 dB hotter than the piano's and the presets carry far less attenuation, so
+ * strings written at the same dynamic sound much louder. Offset their velocity down
+ * so written dynamics stay balanced; adjust the table to retune.
+ */
+export const PROGRAM_VELOCITY_OFFSET: Record<number, number> = {
+	40: -10, 41: -10, 42: -10, 43: -10, 44: -10, 45: -10,	// violin, viola, cello, contrabass, tremolo, pizzicato
+	48: -10, 49: -10, 50: -10, 51: -10,					// string ensembles / synth strings
+};
 
 // MuseScore 4's dynamic velocities. The live editor and blog players synthesize with
 // MuseScore_General, whose velocity layers are tuned for these values.
@@ -147,7 +161,7 @@ const walk = (events: any[], start: number, scale: number, items: Item[], next: 
 
 interface Span { t0: number; l0: number; tT: number; l1: number }
 
-const velocitiesOfPart = (items: Item[], out: WeakMap<object, number>): void => {
+const velocitiesOfPart = (items: Item[], out: WeakMap<object, number>, offset: number = 0): void => {
 	items.sort((a, b) => a.tick - b.tick || RANK[a.kind] - RANK[b.kind] || a.seq - b.seq);
 	const onsets = [...new Set(items.filter(i => i.kind === 'note').map(i => i.tick))];
 
@@ -231,11 +245,50 @@ const velocitiesOfPart = (items: Item[], out: WeakMap<object, number>): void => 
 						if (boost) vel = Math.max(vel ?? 0, b + boost);
 					}
 				}
-				if (vel !== undefined) out.set(it.key, clamp(vel));
+				if (vel !== undefined) out.set(it.key, clamp(vel + offset));
 			}
 				break;
 		}
 	}
+};
+
+
+// GM program per part index, resolved the same way encodeScoreDef maps parts to
+// instrument headers: by layout group key when [staves] matches, else by staff number.
+const partPrograms = (doc: LilyletDoc): (number | undefined)[] => {
+	const measures = doc.measures || [];
+	const count = measures.reduce((n, m) => Math.max(n, m.parts.length), 0);
+	const maxStaff = new Array(count).fill(1);
+	for (const measure of measures) {
+		measure.parts.forEach((part, pi) => {
+			for (const voice of part.voices) {
+				let current = voice.staff || 1;
+				maxStaff[pi] = Math.max(maxStaff[pi], current);
+				for (const ev of voice.events) {
+					if (ev.type === 'context' && (ev as ContextChange).staff !== undefined) {
+						current = (ev as ContextChange).staff as number;
+						maxStaff[pi] = Math.max(maxStaff[pi], current);
+					}
+				}
+			}
+		});
+	}
+	const instruments = doc.metadata?.instruments || {};
+	const totalStaves = maxStaff.reduce((a, b) => a + b, 0);
+	const layout = doc.metadata?.staves ? parseStaffLayout(doc.metadata.staves) : null;
+	const useLayout = !!layout && layout.stavesCount === totalStaves;
+	let offset = 0;
+	return maxStaff.map((ms) => {
+		let key: string;
+		if (useLayout && layout) {
+			const first = layout.staffIds[offset];
+			key = ms > 1 ? `${first}-${layout.staffIds[offset + ms - 1]}` : first;
+		} else {
+			key = ms > 1 ? `${offset + 1}-${offset + ms}` : `${offset + 1}`;
+		}
+		offset += ms;
+		return gmProgramOf(instruments[key]?.name);
+	});
 };
 
 
@@ -265,6 +318,11 @@ export const computeVelocities = (doc: LilyletDoc): WeakMap<object, number> => {
 		measureStart += longest > 0 ? longest : measureLength;
 	}
 
-	for (const items of partItems) if (items) velocitiesOfPart(items, out);
+	const programs = partPrograms(doc);
+	partItems.forEach((items, pi) => {
+		if (!items) return;
+		const program = programs[pi];
+		velocitiesOfPart(items, out, program !== undefined ? PROGRAM_VELOCITY_OFFSET[program] || 0 : 0);
+	});
 	return out;
 };

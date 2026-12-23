@@ -112,6 +112,23 @@ const main = async () => {
 		eq(vels(String.raw`\clef "treble" c'4\p \grace d8 e4\f f`), [49, 96, 96, 96], 'velocities');
 	});
 
+	test('string GM programs are offset down to match the soundfont', () => {
+		// MuseScore_General's string presets are much louder than its piano (velocity.ts
+		// PROGRAM_VELOCITY_OFFSET): \f = 96 plays at 86 on Strings/Cello, piano unchanged.
+		// Note-ons at one tick are returned high pitch first: upper strings, piano, cello.
+		const code = String.raw`[staves "pr,upper,lower"]
+[instrument-pr "Piano" "Pno."]
+[instrument-upper "Strings" "Str."]
+[instrument-lower "Cello" "Vc."]
+\clef "treble" c'4\f \\\ \clef "treble" c''4\f \\\ \clef "bass" c4\f`;
+		eq(vels(code), [86, 96, 86], 'velocities');
+	});
+
+	test('unmapped instruments keep the written level', () => {
+		const code = '[instrument-1 "Flute" "Fl."]\n\n\\clef "treble" c\'4\\f';
+		eq(vels(code), [96], 'velocities');
+	});
+
 	test('separate parts keep separate levels', () => {
 		const v = midi(String.raw`\clef "treble" c''4\ff d e f \\\ \clef "bass" c4 d e f`);
 		eq(v.filter(n => n.pitch >= 72).map(n => n.vel), [112, 112, 112, 112], 'upper part');
