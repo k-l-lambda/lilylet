@@ -31,7 +31,7 @@ import {
 	DYNAMIC_NAMES,
 } from "./types";
 import { parseStaffLayout, StaffGroup, StaffGroupType } from "./staffLayout";
-import { gmProgramOf } from "./gmInstruments";
+import { gmProgramOf, isPercussionInstrument, PERCUSSION_CHANNEL } from "./gmInstruments";
 import { parseMeasureLayout, expandMeasureLayout, decomposeToSegments } from "./measureLayout";
 import { clefBaseName, clefSuffixTransposition } from "./clefTransposition";
 import { tremoloWrittenDuration, tremoloStrokes, tremoloTotalWhole, quarterBpm } from "./tremolo";
@@ -2841,11 +2841,13 @@ const allocChannel = (alloc: ChannelAllocator, program: number): number => {
 };
 
 // Build <label>/<labelAbbr> child XML for an instrument entry, or "" if none.
-// When the instrument name resolves to a General MIDI program, also emit an
-// <instrDef midi.instrnum midi.channel> sibling so Verovio's MIDI export assigns
-// that timbre (it honors only the numeric @midi.instrnum) on its own channel
-// (@midi.channel, else all instruments collide on channel 0). Unknown names emit
-// just the label, leaving Verovio's default program (0 = piano).
+// Also emit an <instrDef midi.instrnum midi.channel> sibling so Verovio's MIDI
+// export assigns the timbre on its own channel (it honors only the numeric
+// @midi.instrnum; without @midi.channel, or without an instrDef at all, a part
+// inherits the previous part's channel and program). Percussion instruments go
+// to GM channel 9 with kit 0; names that don't resolve to a GM program keep
+// Verovio's default program 0 (piano), but still get a pinned channel so they
+// don't silently borrow the preceding instrument's timbre.
 const instrumentLabelXML = (
 	instr: InstrumentName | undefined,
 	indent: string,
@@ -2856,11 +2858,14 @@ const instrumentLabelXML = (
 	if (instr.shortName !== undefined) {
 		xml += `${indent}<labelAbbr>${escapeXml(instr.shortName)}</labelAbbr>\n`;
 	}
-	const program = gmProgramOf(instr.name);
-	if (program !== undefined) {
-		const chanAttr = channels ? ` midi.channel="${allocChannel(channels, program)}"` : "";
-		xml += `${indent}<instrDef xml:id="${generateId("instrdef")}" midi.instrnum="${program}"${chanAttr} />\n`;
+	if (isPercussionInstrument(instr.name)) {
+		const chanAttr = channels ? ` midi.channel="${PERCUSSION_CHANNEL}"` : "";
+		xml += `${indent}<instrDef xml:id="${generateId("instrdef")}" midi.instrnum="0"${chanAttr} />\n`;
+		return xml;
 	}
+	const program = gmProgramOf(instr.name) ?? 0;
+	const chanAttr = channels ? ` midi.channel="${allocChannel(channels, program)}"` : "";
+	xml += `${indent}<instrDef xml:id="${generateId("instrdef")}" midi.instrnum="${program}"${chanAttr} />\n`;
 	return xml;
 };
 

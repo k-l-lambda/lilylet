@@ -245,6 +245,31 @@ const SATB_VOICE: { [letter: string]: number } = {
 	"b": 52,
 };
 
+
+// GM percussion is not a program number: channel 9 (zero-based) is the drum
+// channel and its program selects a kit (0 = Standard). Instrument names that
+// denote unpitched percussion resolve here instead of through GM_PROGRAMS.
+export const PERCUSSION_CHANNEL = 9;
+
+const PERCUSSION_NAMES = new Set([
+	"percussion", "percussions",
+	"drum", "drums",
+	"drum kit", "drumkit", "drum set", "drumset",
+	"percussion kit", "percussion set",
+]);
+
+const lookupPercussion = (norm: string): boolean => {
+	if (PERCUSSION_NAMES.has(norm)) return true;
+	if (norm.endsWith("s") && PERCUSSION_NAMES.has(norm.slice(0, -1))) return true;
+	return false;
+};
+
+/** Whether an instrument name denotes GM percussion (channel 9 drum kit). */
+export const isPercussionInstrument = (name: string | undefined | null): boolean => {
+	if (!name) return false;
+	return lookupPercussion(normalizeInstrumentName(name));
+};
+
 // Look up a single normalized name: exact match, else de-pluralized
 // ("violins"→violin, "violoncellos"→violoncello, "contrabasses"→contrabass),
 // else with a trailing attached part-number stripped ("violin1"→violin,
