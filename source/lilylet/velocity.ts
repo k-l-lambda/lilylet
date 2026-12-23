@@ -27,32 +27,14 @@
  */
 
 import {
-	ArticulationType, ContextChange, HairpinType,
+	ArticulationType, HairpinType,
 	LilyletDoc, Mark, NoteEvent, RestEvent, TremoloEvent, TupletEvent,
 } from "./types";
 import { tremoloTotalWhole } from "./tremolo";
-import { gmProgramOf } from "./gmInstruments";
-import { parseStaffLayout } from "./staffLayout";
 
 
 /** Verovio's MIDI default, used as the base level before the first dynamic. */
 export const DEFAULT_VELOCITY = 90;
-
-/**
- * Per-GM-program loudness trim, in dB. MuseScore_General (gm.sf3, the soundfont both
- * players use) is unbalanced between presets: its string presets are much hotter
- * than the piano at the same velocity.
- *
- * FluidSynth's default velocity → attenuation modulator is concave:
- *   attenuation_dB(v) = 40 * log10(127 / v)
- * so scaling velocity by k changes loudness by -40 * log10(k) dB, i.e. a trim of
- * d dB scales velocity by 10^(d/40). Adjust the table to retune.
- */
-export const PROGRAM_GAIN_DB: Record<number, number> = {
-	0: 3, 1: 3, 2: 3, 3: 3,								// acoustic / grand pianos
-	40: -5, 41: -5, 42: -5, 43: -5, 44: -5, 45: -5,		// violin, viola, cello, contrabass, tremolo, pizzicato
-	48: -5, 49: -5, 50: -5, 51: -5,						// string ensembles / synth strings
-};
 
 // MuseScore 4's dynamic velocities. The live editor and blog players synthesize with
 // MuseScore_General, whose velocity layers are tuned for these values.
@@ -165,7 +147,7 @@ const walk = (events: any[], start: number, scale: number, items: Item[], next: 
 
 interface Span { t0: number; l0: number; tT: number; l1: number }
 
-const velocitiesOfPart = (items: Item[], out: WeakMap<object, number>, gainDb: number = 0): void => {
+const velocitiesOfPart = (items: Item[], out: WeakMap<object, number>): void => {
 	items.sort((a, b) => a.tick - b.tick || RANK[a.kind] - RANK[b.kind] || a.seq - b.seq);
 	const onsets = [...new Set(items.filter(i => i.kind === 'note').map(i => i.tick))];
 
@@ -249,50 +231,11 @@ const velocitiesOfPart = (items: Item[], out: WeakMap<object, number>, gainDb: n
 						if (boost) vel = Math.max(vel ?? 0, b + boost);
 					}
 				}
-				if (vel !== undefined) out.set(it.key, clamp(vel * Math.pow(10, gainDb / 40)));
+				if (vel !== undefined) out.set(it.key, clamp(vel));
 			}
 				break;
 		}
 	}
-};
-
-
-// GM program per part index, resolved the same way encodeScoreDef maps parts to
-// instrument headers: by layout group key when [staves] matches, else by staff number.
-const partPrograms = (doc: LilyletDoc): (number | undefined)[] => {
-	const measures = doc.measures || [];
-	const count = measures.reduce((n, m) => Math.max(n, m.parts.length), 0);
-	const maxStaff = new Array(count).fill(1);
-	for (const measure of measures) {
-		measure.parts.forEach((part, pi) => {
-			for (const voice of part.voices) {
-				let current = voice.staff || 1;
-				maxStaff[pi] = Math.max(maxStaff[pi], current);
-				for (const ev of voice.events) {
-					if (ev.type === 'context' && (ev as ContextChange).staff !== undefined) {
-						current = (ev as ContextChange).staff as number;
-						maxStaff[pi] = Math.max(maxStaff[pi], current);
-					}
-				}
-			}
-		});
-	}
-	const instruments = doc.metadata?.instruments || {};
-	const totalStaves = maxStaff.reduce((a, b) => a + b, 0);
-	const layout = doc.metadata?.staves ? parseStaffLayout(doc.metadata.staves) : null;
-	const useLayout = !!layout && layout.stavesCount === totalStaves;
-	let offset = 0;
-	return maxStaff.map((ms) => {
-		let key: string;
-		if (useLayout && layout) {
-			const first = layout.staffIds[offset];
-			key = ms > 1 ? `${first}-${layout.staffIds[offset + ms - 1]}` : first;
-		} else {
-			key = ms > 1 ? `${offset + 1}-${offset + ms}` : `${offset + 1}`;
-		}
-		offset += ms;
-		return gmProgramOf(instruments[key]?.name);
-	});
 };
 
 
@@ -322,11 +265,8 @@ export const computeVelocities = (doc: LilyletDoc): WeakMap<object, number> => {
 		measureStart += longest > 0 ? longest : measureLength;
 	}
 
-	const programs = partPrograms(doc);
-	partItems.forEach((items, pi) => {
-		if (!items) return;
-		const program = programs[pi];
-		velocitiesOfPart(items, out, program !== undefined ? PROGRAM_GAIN_DB[program] || 0 : 0);
+	partItems.forEach(items => {
+		if (items) velocitiesOfPart(items, out);
 	});
 	return out;
 };
