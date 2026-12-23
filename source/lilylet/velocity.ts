@@ -5,9 +5,17 @@
  * reads is a note's own @vel, falling back to a constant 90. So the MEI encoder writes
  * @vel itself, from the values this pass computes.
  *
- * Scope is the PART (the instrument), like MuseScore's default: a dynamic written on
- * either staff of a piano, in any voice, sets the level for every note of that part
- * from its onset on. Events are ordered on one absolute timeline per part, so a \p in
+ * Scope:
+ * - Single-staff parts follow MuseScore's default: the dynamic applies to the whole
+ *   part, in every voice.
+ * - Multi-staff parts (e.g. a piano grand staff): dynamics are grouped by staff
+ *   (left/right hand). If only one staff carries dynamics or hairpins, they control
+ *   the whole part (the usual piano notation where \p is written on one hand only).
+ *   If two or more staffs carry their own dynamics, each staff is computed
+ *   independently, so the right and left hands can have separate levels. Multiple
+ *   voices on the same staff share that staff's dynamics.
+ *
+ * In shared scope, events are ordered on one absolute timeline per part, so a \p in
  * the right hand at beat 3 reaches a left-hand note at beat 3 even though the two
  * voices are encoded separately.
  *
@@ -145,6 +153,10 @@ const walk = (events: any[], start: number, scale: number, items: Item[], next: 
 };
 
 
+const isDynamicItem = (it: Item): boolean =>
+	it.kind === 'dyn' || it.kind === 'hpStart' || it.kind === 'hpEnd';
+
+
 interface Span { t0: number; l0: number; tT: number; l1: number }
 
 const velocitiesOfPart = (items: Item[], out: WeakMap<object, number>): void => {
@@ -245,7 +257,10 @@ const velocitiesOfPart = (items: Item[], out: WeakMap<object, number>): void => 
  */
 export const computeVelocities = (doc: LilyletDoc): WeakMap<object, number> => {
 	const out = new WeakMap<object, number>();
-	const partItems: Item[][] = [];
+	// Per part: one timeline per staff. Grouping by staff (not by the per-measure
+	// voice index) stays stable when a measure has a different number/order of
+	// voices; multiple voices on one staff intentionally share its timeline.
+	const partStaffs: Map<number, Item[]>[] = [];
 	let seq = 0;
 	const next = () => seq++;
 	let measureStart = 0;
@@ -255,8 +270,10 @@ export const computeVelocities = (doc: LilyletDoc): WeakMap<object, number> => {
 		if (measure.timeSig) measureLength = WHOLE * measure.timeSig.numerator / measure.timeSig.denominator;
 		let longest = 0;
 		measure.parts.forEach((part, pi) => {
-			const items = partItems[pi] || (partItems[pi] = []);
+			const staffs = partStaffs[pi] || (partStaffs[pi] = new Map());
 			for (const voice of part.voices) {
+				let items = staffs.get(voice.staff);
+				if (!items) staffs.set(voice.staff, items = []);
 				const end = walk(voice.events, measureStart, 1, items, next);
 				longest = Math.max(longest, end - measureStart);
 			}
@@ -265,8 +282,19 @@ export const computeVelocities = (doc: LilyletDoc): WeakMap<object, number> => {
 		measureStart += longest > 0 ? longest : measureLength;
 	}
 
-	partItems.forEach(items => {
-		if (items) velocitiesOfPart(items, out);
+	partStaffs.forEach(staffs => {
+		if (!staffs || staffs.size === 0) return;
+		const staffItems = [...staffs.values()];
+		const multiStaff = staffs.size > 1;
+		const dynamicStaffs = multiStaff ? staffItems.filter(items => items.some(isDynamicItem)) : [];
+		// Single-staff parts keep part-wide scope. Multi-staff parts use part-wide
+		// scope only when exactly one staff supplies the dynamics; otherwise each
+		// staff gets its own timeline.
+		if (!multiStaff || dynamicStaffs.length === 1) {
+			velocitiesOfPart(staffItems.flat(), out);
+		} else {
+			for (const items of staffItems) velocitiesOfPart(items, out);
+		}
 	});
 	return out;
 };

@@ -91,9 +91,26 @@ const main = async () => {
 	});
 
 	test('a dynamic on either staff sets the whole part (grand staff)', () => {
+		// Only one voice carries dynamics, so it sets the whole part.
 		// Each onset has one note per staff: right hand first (higher pitch).
 		const v = vels(caseFile('dynamics-velocity-grand-staff'));
 		eq(v, [49, 49, 49, 49, 49, 49, 49, 49, 96, 96, 96, 96, 96, 96, 96, 96], 'velocities');
+	});
+
+	test('multi-staff part: dynamics in both staves stay independent', () => {
+		// Right hand p (49), left hand f (96): note-ons alternate high pitch then low.
+		const v = vels(String.raw`\time 4/4 \staff "1" \clef "treble" c''4\p d e f \\
+\staff "2" \clef "bass" c4\f d e f`);
+		eq(v, [49, 96, 49, 96, 49, 96, 49, 96], 'velocities');
+	});
+
+	test('multi-staff part: voices on the same staff share its dynamics', () => {
+		// Two right-hand voices (both p) and one left-hand voice (f).
+		// Each onset: upper RH, lower RH, LH.
+		const v = vels(String.raw`\time 4/4 \staff "1" \clef "treble" c''4\p d e f \\
+\staff "1" \clef "treble" e'4 f g a \\
+\staff "2" \clef "bass" c4\f d e f`);
+		eq(v, [49, 49, 96, 49, 49, 96, 49, 49, 96, 49, 49, 96], 'velocities');
 	});
 
 	test('chord members and tuplet members carry the velocity', () => {
