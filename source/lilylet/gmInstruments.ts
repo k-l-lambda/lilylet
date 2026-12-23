@@ -53,6 +53,8 @@ const GM_PROGRAMS: { [name: string]: number } = {
 	"guitarre": 24,			// fr./de. guitar
 	"gitarre": 24,			// de.
 	"chitarra": 24,			// it.
+	"banjo": 105,			// GM 105 = Banjo
+	"mandolin": 105,		// GM has no mandolin; Banjo is the closest plucked timbre
 	// Bass (32–39) — orchestral "Bass" means double bass (Contrabass, 43); the
 	// electric/acoustic bass-guitar programs live here but are not the default.
 	"acoustic bass": 32,
@@ -271,6 +273,7 @@ const PERCUSSION_DRUM_NOTES: { [name: string]: number } = {
 	"hi-hat": 42, "hihat": 42, "hi hat": 42, "closed hi-hat": 42, "hi-hat closed": 42,
 	"open hi-hat": 46, "hi-hat open": 46, "pedal hi-hat": 44, "hi-hat pedal": 44,
 	"shaker": 82, "small shaker": 82, "maracas": 70,
+	"cymbal": 49, "suspended cymbal": 49,
 	"crash": 49, "crash cymbal": 49, "crash cymbal 1": 49, "crash 1": 49, "crash cymbal 2": 57,
 	"ride": 51, "ride cymbal": 51, "ride cymbal 1": 51, "ride cymbal 2": 59, "bell ride": 53,
 	"china cymbal": 52, "splash cymbal": 55,
@@ -286,10 +289,14 @@ const lookupDrumNote = (norm: string): number | undefined => {
 	return undefined;
 };
 
+// Drop a parenthetical qualifier, e.g. "Drums (display pitches)" → "drums".
+const stripParenthetical = (norm: string): string =>
+	norm.replace(/\s*\([^)]*\)\s*/g, " ").trim();
+
 /** GM Standard drum-kit key for a named percussion instrument, if known. */
 export const percussionDrumNoteOf = (name: string | undefined | null): number | undefined => {
 	if (!name) return undefined;
-	const norm = normalizeInstrumentName(name);
+	const norm = stripParenthetical(normalizeInstrumentName(name));
 	const direct = lookupDrumNote(norm);
 	if (direct !== undefined) return direct;
 	// Slash-combined names ("Hi-Hat / Shaker"): take the first part that names a drum.
@@ -312,7 +319,7 @@ const lookupPercussion = (norm: string): boolean => {
 /** Whether an instrument name denotes GM percussion (channel 9 drum kit). */
 export const isPercussionInstrument = (name: string | undefined | null): boolean => {
 	if (!name) return false;
-	const norm = normalizeInstrumentName(name);
+	const norm = stripParenthetical(normalizeInstrumentName(name));
 	return lookupPercussion(norm) || percussionDrumNoteOf(name) !== undefined;
 };
 

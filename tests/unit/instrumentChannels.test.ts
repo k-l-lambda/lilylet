@@ -87,6 +87,22 @@ const main = async () => {
 		eq(m.notes[0], [60], 'cello note stays on its channel');
 	});
 
+	test('Banjo/Mandolin map to GM 105; Cymbal and display-drums map to percussion channel 9', () => {
+		const code = String.raw`[staves "bj,md,cy,dr"]
+[instrument-bj "Banjo" "Bj."]
+[instrument-md "Mandolin" "Md."]
+[instrument-cy "Cymbal" "Cy."]
+[instrument-dr "Drums (display pitches)" "Dr."]
+\clef "treble" c'4 \\\ \clef "treble" d'4 \\\ \clef "percussion" c4 \\\ \clef "percussion" d4`;
+		const mei = encode(code);
+		assert(/midi\.instrnum="105" midi\.channel="0"/.test(mei), 'Banjo/Mandolin should map to program 105');
+		assert(/midi\.instrnum="0" midi\.channel="9"/.test(mei), 'Cymbal/Drums should use percussion channel 9');
+		assert(/pnum="49"/.test(mei), 'Cymbal should map to crash-cymbal key 49');
+		const m = midi(code);
+		eq(m.programs[0], 105, 'Banjo/Mandolin program');
+		eq(m.notes[9]?.length, 2, 'Cymbal and display-drums notes on channel 9');
+	});
+
 	test('multiple percussion names share channel 9', () => {
 		const code = String.raw`[staves "d1,d2"]
 [instrument-d1 "Drums" "Dr."]
