@@ -26,6 +26,7 @@ import {
 	Tempo,
 	Event,
 	InstrumentName,
+	Metadata,
 	LyricLane,
 	LyricSyllable,
 	DYNAMIC_NAMES,
@@ -2935,6 +2936,26 @@ const staffDefWithLabel = (
 };
 
 // Encode scoreDef with part groups
+const encodePgHead = (metadata: Metadata, indent: string): string => {
+	// Verovio's automatic pgHead from MEI titleStmt renders title/subtitle/composer
+	// but ignores arranger and lyricist. Emit a pgHead explicitly when either of
+	// those is present so all header roles appear (and include the fields Verovio
+	// would otherwise auto-render).
+	if (!metadata.arranger && !metadata.lyricist) return '';
+	let xml = `${indent}<pgHead func="first">\n`;
+	const rend = (halign: string, value: string, fontsize?: string) => {
+		const fontAttr = fontsize ? ` fontsize="${fontsize}"` : '';
+		return `${indent}    <rend halign="${halign}" valign="top"${fontAttr}>${escapeXml(value)}</rend>\n`;
+	};
+	if (metadata.title) xml += rend('center', metadata.title, 'x-large');
+	if (metadata.subtitle) xml += rend('center', metadata.subtitle, 'small');
+	if (metadata.composer) xml += rend('right', metadata.composer);
+	if (metadata.arranger) xml += rend('right', metadata.arranger);
+	if (metadata.lyricist) xml += rend('left', metadata.lyricist);
+	xml += `${indent}</pgHead>\n`;
+	return xml;
+};
+
 const encodeScoreDef = (
 	keySig: string,
 	timeNum: number,
@@ -2945,7 +2966,8 @@ const encodeScoreDef = (
 	stavesCode?: string,
 	instruments: { [key: string]: InstrumentName } = {},
 	meterHidden: boolean = false,
-	staffKeys: Record<number, number> = {}
+	staffKeys: Record<number, number> = {},
+	metadata?: Metadata
 ): string => {
 	const scoreDefId = generateId("scoredef");
 
@@ -2957,6 +2979,7 @@ const encodeScoreDef = (
 	const meterSymAttr = meterSymbol ? ` meter.sym="${meterSymbol}"` : '';
 	const meterVisAttr = meterHidden ? ' meter.visible="false"' : '';
 	let xml = `${indent}<scoreDef xml:id="${scoreDefId}" key.sig="${keySig}"${meterSymAttr} meter.count="${timeNum}" meter.unit="${timeDen}"${meterVisAttr}>\n`;
+	if (metadata) xml += encodePgHead(metadata, `${indent}    `);
 
 	// Flat ordered list of global staves (n + clef), in part/voice order.
 	const flatStaves: { n: number; clef: Clef; lines: number }[] = [];
@@ -3498,7 +3521,7 @@ const encode = (doc: LilyletDoc, options: MEIEncoderOptions = {}): string => {
 	mei += `${indent}${indent}${indent}<mdiv xml:id="${generateId("mdiv")}">\n`;
 	mei += `${indent}${indent}${indent}${indent}<score xml:id="${generateId("score")}">\n`;
 	const omitStates = computeOmitStates(doc.measures);
-	mei += encodeScoreDef(keySig, currentTimeNum, currentTimeDen, partInfos, `${indent}${indent}${indent}${indent}${indent}`, currentMeterSymbol, doc.metadata?.staves, doc.metadata?.instruments, omitStates.meterHidden[0], staffKeys);
+	mei += encodeScoreDef(keySig, currentTimeNum, currentTimeDen, partInfos, `${indent}${indent}${indent}${indent}${indent}`, currentMeterSymbol, doc.metadata?.staves, doc.metadata?.instruments, omitStates.meterHidden[0], staffKeys, doc.metadata);
 	mei += `${indent}${indent}${indent}${indent}${indent}<section xml:id="${generateId("section")}">\n`;
 	// Splice point for an <expansion> element (must be the FIRST child of
 	// <section>, but its plist needs the measure ids collected during the loop
