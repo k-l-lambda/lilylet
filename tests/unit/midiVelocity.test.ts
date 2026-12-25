@@ -62,10 +62,24 @@ const main = async () => {
 
 	console.log('\nMIDI velocity\n' + '─'.repeat(40));
 
-	test('no dynamics: Verovio default 90, and no @vel emitted', () => {
+	test('no dynamics: piano defaults to mp 64 and emits @vel', () => {
 		const code = String.raw`\clef "treble" c'4 d e f`;
+		eq(vels(code), [64, 64, 64, 64], 'velocities');
+		assert(/ vel="64"/.test(meiEncoder.encode(parseCode(code))), 'piano unmarked notes emit @vel 64');
+	});
+
+	test('non-piano instruments without dynamics keep Verovio default 90 and no @vel', () => {
+		const code = '[instrument-1 "Flute" "Fl."]\n\n\\clef "treble" c\'4 d e f';
 		eq(vels(code), [90, 90, 90, 90], 'velocities');
-		assert(!/ vel="/.test(meiEncoder.encode(parseCode(code))), '@vel emitted without any dynamic');
+		assert(!/ vel="/.test(meiEncoder.encode(parseCode(code))), '@vel emitted for unmarked flute');
+	});
+
+	test('piano opening before its first dynamic defaults to 64; the dynamic applies after', () => {
+		// Both staves have dynamics, so they are independent. The right hand's first
+		// two notes precede \p and default to mp 64; the left hand starts at \f.
+		const v = vels(String.raw`\time 4/4 \staff "1" \clef "treble" c''4 d e\p f \\
+\staff "2" \clef "bass" c4\f d e f`);
+		eq(v, [64, 96, 64, 96, 49, 96, 49, 96], 'velocities');
 	});
 
 	test('absolute dynamics set the level until the next one', () => {
@@ -147,7 +161,7 @@ const main = async () => {
 	test('separate parts keep separate levels', () => {
 		const v = midi(String.raw`\clef "treble" c''4\ff d e f \\\ \clef "bass" c4 d e f`);
 		eq(v.filter(n => n.pitch >= 72).map(n => n.vel), [112, 112, 112, 112], 'upper part');
-		eq(v.filter(n => n.pitch < 72).map(n => n.vel), [90, 90, 90, 90], 'lower part');
+		eq(v.filter(n => n.pitch < 72).map(n => n.vel), [64, 64, 64, 64], 'lower part');
 	});
 
 	console.log(`\n${passed} passed, ${failed} failed`);

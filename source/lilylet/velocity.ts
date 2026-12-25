@@ -30,8 +30,9 @@
  *     a pp passage down to silence.
  *   - Accent (>) and marcato (^) add to the current level.
  *
- * Notes before any dynamic, without an accent, get no velocity (Verovio's default 90
- * stays), so scores without dynamics encode exactly as before.
+ * Notes with no dynamic in force on a piano part (including staves with no explicit
+ * instrument, which Verovio sounds as piano) default to mp 64 and get an explicit
+ * @vel. Other instruments keep Verovio's default 90 for unmarked notes.
  */
 
 import {
@@ -39,10 +40,69 @@ import {
 	LilyletDoc, Mark, NoteEvent, RestEvent, TremoloEvent, TupletEvent,
 } from "./types";
 import { tremoloTotalWhole } from "./tremolo";
+import { gmProgramOf, isPercussionInstrument } from "./gmInstruments";
+import { parseStaffLayout } from "./staffLayout";
 
 
 /** Verovio's MIDI default, used as the base level before the first dynamic. */
 export const DEFAULT_VELOCITY = 90;
+
+/** Piano notes with no dynamic in force default to mp, matching MuseScore's mp level. */
+export const PIANO_DEFAULT_VELOCITY = 64;
+
+/** Whether an instrument name is rendered by the piano GM program (unspecified = Verovio's piano default). */
+const isPianoInstrument = (name: string | undefined): boolean => {
+	if (!name) return true;
+	if (isPercussionInstrument(name)) return false;
+	return (gmProgramOf(name) ?? 0) === 0;
+};
+
+/**
+ * Resolve which global staves (1-based) use the piano default velocity. Mirrors
+ * the encoder's instrument mapping: [staves] leaf/group keys first, then the
+ * part-staff numbering fallback; unnamed staves keep Verovio's default piano.
+ */
+const resolvePianoStaffs = (doc: LilyletDoc, staffCounts: number[]): Set<number> => {
+	const totalStaves = staffCounts.reduce((sum, n) => sum + n, 0);
+	const piano = new Set<number>();
+	if (!totalStaves) return piano;
+	const metadata = doc.metadata;
+	const instruments = metadata?.instruments || {};
+	const names: (string | undefined)[] = new Array(totalStaves).fill(metadata?.instrument);
+
+	if (Object.keys(instruments).length > 0) {
+		const layout = metadata?.staves ? parseStaffLayout(metadata.staves) : null;
+		if (layout && layout.stavesCount === totalStaves) {
+			for (let i = 0; i < totalStaves; i++) {
+				let best: { span: number; name: string } | undefined;
+				for (const trait of layout.groups) {
+					const [first, last] = trait.range;
+					if (i < first || i > last) continue;
+					const instr = instruments[trait.key];
+					if (!instr) continue;
+					const span = last - first;
+					if (!best || span < best.span) best = { span, name: instr.name };
+				}
+				if (best) names[i] = best.name;
+			}
+		} else {
+			let offset = 0;
+			for (const count of staffCounts) {
+				if (count > 1) {
+					const groupName = instruments[`${offset + 1}-${offset + count}`]?.name;
+					for (let ls = 1; ls <= count; ls++) {
+						names[offset + ls - 1] = instruments[`${offset + ls}`]?.name ?? groupName ?? names[offset + ls - 1];
+					}
+				} else {
+					names[offset] = instruments[`${offset + 1}`]?.name ?? names[offset];
+				}
+				offset += count;
+			}
+		}
+	}
+	for (let i = 0; i < totalStaves; i++) if (isPianoInstrument(names[i])) piano.add(i + 1);
+	return piano;
+};
 
 // MuseScore 4's dynamic velocities. The live editor and blog players synthesize with
 // MuseScore_General, whose velocity layers are tuned for these values.
@@ -159,7 +219,12 @@ const isDynamicItem = (it: Item): boolean =>
 
 interface Span { t0: number; l0: number; tT: number; l1: number }
 
-const velocitiesOfPart = (items: Item[], out: WeakMap<object, number>): void => {
+const velocitiesOfPart = (
+	items: Item[],
+	out: WeakMap<object, number>,
+	defaultVelocity: number,
+	emitDefault: boolean,
+): void => {
 	items.sort((a, b) => a.tick - b.tick || RANK[a.kind] - RANK[b.kind] || a.seq - b.seq);
 	const onsets = [...new Set(items.filter(i => i.kind === 'note').map(i => i.tick))];
 
@@ -198,7 +263,7 @@ const velocitiesOfPart = (items: Item[], out: WeakMap<object, number>): void => 
 	};
 
 	let level: number | undefined;
-	let marked = DEFAULT_VELOCITY;
+	let marked = defaultVelocity;
 	let span: Span | null = null;
 	const levelAt = (tick: number): number | undefined => {
 		if (!span || tick <= span.t0) return level;
@@ -221,7 +286,7 @@ const velocitiesOfPart = (items: Item[], out: WeakMap<object, number>): void => 
 			}
 				break;
 			case 'hpStart': {
-				const l0 = levelAt(it.tick) ?? DEFAULT_VELOCITY;
+				const l0 = levelAt(it.tick) ?? defaultVelocity;
 				span = resolveSpan(i, it.form, l0, marked);
 				level = l0;
 			}
@@ -230,7 +295,7 @@ const velocitiesOfPart = (items: Item[], out: WeakMap<object, number>): void => 
 				break;
 			case 'note': {
 				const base = levelAt(it.tick);
-				const b = base ?? DEFAULT_VELOCITY;
+				const b = base ?? defaultVelocity;
 				let vel: number | undefined = base;
 				for (const mark of it.marks) {
 					if (mark.markType === 'dynamic') {
@@ -244,6 +309,7 @@ const velocitiesOfPart = (items: Item[], out: WeakMap<object, number>): void => 
 					}
 				}
 				if (vel !== undefined) out.set(it.key, clamp(vel));
+				else if (emitDefault) out.set(it.key, clamp(defaultVelocity));
 			}
 				break;
 		}
@@ -282,7 +348,15 @@ export const computeVelocities = (doc: LilyletDoc): WeakMap<object, number> => {
 		measureStart += longest > 0 ? longest : measureLength;
 	}
 
-	partStaffs.forEach(staffs => {
+	const staffCounts = partStaffs.map(staffs => {
+		if (!staffs || staffs.size === 0) return 1;
+		return Math.max(...staffs.keys());
+	});
+	const pianoStaffs = resolvePianoStaffs(doc, staffCounts);
+	let staffOffset = 0;
+	partStaffs.forEach((staffs, pi) => {
+		const offset = staffOffset;
+		staffOffset += staffCounts[pi];
 		if (!staffs || staffs.size === 0) return;
 		const staffItems = [...staffs.values()];
 		const multiStaff = staffs.size > 1;
@@ -291,9 +365,13 @@ export const computeVelocities = (doc: LilyletDoc): WeakMap<object, number> => {
 		// scope only when exactly one staff supplies the dynamics; otherwise each
 		// staff gets its own timeline.
 		if (!multiStaff || dynamicStaffs.length === 1) {
-			velocitiesOfPart(staffItems.flat(), out);
+			const piano = [...staffs.keys()].some(staff => pianoStaffs.has(offset + staff));
+			velocitiesOfPart(staffItems.flat(), out, piano ? PIANO_DEFAULT_VELOCITY : DEFAULT_VELOCITY, piano);
 		} else {
-			for (const items of staffItems) velocitiesOfPart(items, out);
+			for (const [staff, items] of staffs) {
+				const piano = pianoStaffs.has(offset + staff);
+				velocitiesOfPart(items, out, piano ? PIANO_DEFAULT_VELOCITY : DEFAULT_VELOCITY, piano);
+			}
 		}
 	});
 	return out;
